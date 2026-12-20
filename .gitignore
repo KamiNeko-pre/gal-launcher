@@ -76,3 +76,10 @@ build/*
 !build/icon.ico
 !build/icon.png
 !build/electron-icon.png
+
+# v2 (Go + Wails) build outputs and local assistant/perf data
+v2/build/bin/
+v2/frontend/package.json.md5
+scripts/perf/fixtures/current/
+scripts/perf/fixtures/sampled/
+.opencode/

@@ -1,0 +1,16 @@
+[Unit]
+Description=Gal Launcher v2 Cover Aggregation & Cache Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/gal-cover-gateway
+EnvironmentFile=/opt/gal-cover-gateway/.env
+ExecStart=/opt/gal-cover-gateway/cover-gateway
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

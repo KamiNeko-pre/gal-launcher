@@ -1,0 +1,21 @@
+services:
+  cover-gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/cover-gateway/Dockerfile
+    container_name: gal-cover-gateway
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DATA_DIR=/app/data
+      - LISTEN_ADDR=:8787
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8787/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

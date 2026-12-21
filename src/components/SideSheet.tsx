@@ -25,6 +25,9 @@ import {
   metadataChecks,
   statusMeta
 } from "../utils";
+// Plan T13: parsing and the "was it corrected" flag live in one place so the
+// form and the display can never disagree about what was entered.
+import { hasPlayTimeAdjustment, parseTargetSeconds } from "../library/play-time-adjustment";
 import "./SideSheet.css";
 
 interface SideSheetProps {
@@ -44,6 +47,14 @@ interface SideSheetProps {
   metadataKeyword: string;
   onToggleEnhancement: (game: Game, toolId: EnhancementToolId) => void | Promise<void>;
   isEnhancementBusy: boolean;
+  // Plan T13: return false when the correction was refused, so the form can say
+  // so instead of silently doing nothing.
+  onSetPlayTimeTarget?: (gameId: string, targetSeconds: number) => Promise<boolean> | boolean;
+  onClearPlayTimeAdjustment?: (gameId: string) => Promise<boolean> | boolean;
+  // Plan T14 / LANG-01: the name to show, resolved through the display-language
+  // preference. Passed in rather than imported so the sheet and the layouts
+  // cannot resolve titles differently.
+  displayTitleOf?: (game: Game) => string;
 }
 
 export function SideSheet({
@@ -62,12 +73,82 @@ export function SideSheet({
   isFindingCovers,
   metadataKeyword,
   onToggleEnhancement,
-  isEnhancementBusy
+  isEnhancementBusy,
+  onSetPlayTimeTarget,
+  onClearPlayTimeAdjustment,
+  displayTitleOf
 }: SideSheetProps) {
   const [deletePending, setDeletePending] = useState(false);
   const [showOriginalDescription, setShowOriginalDescription] = useState(false);
-  useEffect(() => setShowOriginalDescription(false), [game?.id]);
+  // Plan T13: manual play-time correction. The sheet only collects a target; the
+  // main process computes the difference so a stale render snapshot cannot
+  // produce a wrong offset.
+  const [showPlayTimeEditor, setShowPlayTimeEditor] = useState(false);
+  const [adjustHours, setAdjustHours] = useState("");
+  const [adjustMinutes, setAdjustMinutes] = useState("");
+  const [adjustError, setAdjustError] = useState("");
+  const [savingAdjustment, setSavingAdjustment] = useState(false);
+  useEffect(() => { setShowOriginalDescription(false); }, [game?.id]);
+  useEffect(() => {
+    setShowPlayTimeEditor(false);
+    setAdjustHours("");
+    setAdjustMinutes("");
+    setAdjustError("");
+  }, [game?.id]);
+  // Falls back to the stored title so the sheet still works if the controller
+  // does not supply the resolver.
+  const shownTitle = game ? (displayTitleOf ? displayTitleOf(game) : game.title) : "";
   const totalSeconds = game ? getTotalPlaySeconds(game, clockTick) : 0;
+  const adjusted = game ? hasPlayTimeAdjustment(game) : false;
+  // ADJ-02: a running session would keep moving the total, so the form is not
+  // offered at all rather than failing after submit.
+  const isRunning = Boolean(game?.currentSessionStartedAt);
+  const showPlayTimeEditorActive = showPlayTimeEditor && !isRunning;
+
+  function prefillTarget(seconds: number) {
+    setAdjustHours(String(Math.floor(seconds / 3600)));
+    setAdjustMinutes(String(Math.floor((seconds % 3600) / 60)));
+  }
+
+  async function submitPlayTimeTarget(event: React.FormEvent) {
+    event.preventDefault();
+    if (!game) return;
+    setAdjustError("");
+    const target = parseTargetSeconds({ hours: adjustHours, minutes: adjustMinutes });
+    if (target === null) {
+      setAdjustError("请输入有效的小时和分钟（分钟需在 0–59 之间）");
+      return;
+    }
+    setSavingAdjustment(true);
+    try {
+      const applied = await onSetPlayTimeTarget?.(game.id, target);
+      if (applied) {
+        setShowPlayTimeEditor(false);
+        setAdjustHours("");
+        setAdjustMinutes("");
+      } else {
+        setAdjustError("修正未生效，请稍后重试");
+      }
+    } finally {
+      setSavingAdjustment(false);
+    }
+  }
+
+  async function clearAdjustment() {
+    if (!game) return;
+    setAdjustError("");
+    setSavingAdjustment(true);
+    try {
+      if (await onClearPlayTimeAdjustment?.(game.id)) {
+        setAdjustHours("");
+        setAdjustMinutes("");
+      } else {
+        setAdjustError("清除未生效，请稍后重试");
+      }
+    } finally {
+      setSavingAdjustment(false);
+    }
+  }
   const recentTwoWeeks = game ? getRecentTwoWeeksSeconds(game, clockTick) : 0;
   const comp = game ? completeness(game) : 0;
   const checks = game ? metadataChecks(game) : [];
@@ -96,15 +177,15 @@ export function SideSheet({
 
           {/* ---- Header ---- */}
           <p className="sheet-kicker">{game.developer || "Visual Novel"}</p>
-          <h1>{game.title}</h1>
+          <h1>{shownTitle}</h1>
           <p className="sheet-original">{game.originalTitle || game.releaseDate || "本地游戏"}</p>
 
           <hr className="sheet-divider" />
 
           {/* ---- Status tags ---- */}
           <div className="feature-tags">
-            <span className={`status-pill ${statusMeta[game.status].tone}`}>{game.status}</span>
-            {game.currentSessionStartedAt && <span className="playing-pill">正在游玩</span>}
+            <span className={`status-pill ${statusMeta[game.status]?.tone || "idle"}`}>{game.status}</span>
+            {game.currentSessionStartedAt && <span className="playing-pill">{game.currentSessionMonitoringState === 'frozen' ? '计时暂停' : '正在游玩'}</span>}
             {game.releaseDate && <span className="status-pill">{game.releaseDate}</span>}
             {game.metadataSource && <span className="status-pill">资料来源：{metadataSourceLabel(game.metadataSource)}</span>}
             {game.localeEmulator?.enabled && <span className="status-pill">转区启动</span>}
@@ -146,7 +227,7 @@ export function SideSheet({
 
           <div className="sheet-enhancement">
             <div className="sheet-enhancement-head">
-              <span>游戏增强</span>
+              <span>游戏设置</span>
               <small>按作品独立设置</small>
             </div>
             <div className="sheet-enhancement-actions">
@@ -179,7 +260,7 @@ export function SideSheet({
           {/* ---- Delete confirmation ---- */}
           {deletePending && (
             <div className="sheet-delete-confirm">
-              <span>确认移除「{game.title}」？</span>
+              <span>从游戏库移除「{shownTitle}」？启动器资料和游玩记录会一并移除，不会删除磁盘文件或存档，可在 30 天内恢复。</span>
               <div className="confirm-actions">
                 <button onClick={() => setDeletePending(false)}>取消</button>
                 <button className="confirm-yes" onClick={handleDelete}>确认</button>
@@ -192,7 +273,20 @@ export function SideSheet({
             <div className="playtime-hero">
               <span>总时长</span>
               <strong>{formatPlayTime(totalSeconds)}</strong>
+              {adjusted && <small className="playtime-adjusted">含手动修正</small>}
             </div>
+            {game.currentSessionMonitoringState === 'frozen' && <p role="status">进程监测中断，计时已暂停。</p>}
+            {showPlayTimeEditorActive && <form className="playtime-adjust" onSubmit={submitPlayTimeTarget}>
+              <label htmlFor="playtime-adjust-hours">修正为</label>
+              <input id="playtime-adjust-hours" type="number" min={0} max={99999} value={adjustHours} onChange={event => setAdjustHours(event.target.value)} placeholder="小时" disabled={savingAdjustment} />
+              <span>小时</span>
+              <input aria-label="分钟" type="number" min={0} max={59} value={adjustMinutes} onChange={event => setAdjustMinutes(event.target.value)} placeholder="分" disabled={savingAdjustment} />
+              <span>分钟</span>
+              <button type="submit" className="soft-button" disabled={savingAdjustment}>{savingAdjustment ? "保存中…" : "保存"}</button>
+              {adjusted && <button type="button" className="soft-button" disabled={savingAdjustment} onClick={clearAdjustment}>清除修正</button>}
+              {adjustError && <em className="playtime-adjust-error" role="alert">{adjustError}</em>}
+            </form>}
+            {!showPlayTimeEditorActive && !isRunning && <button className="soft-button playtime-adjust-open" onClick={() => { setShowPlayTimeEditor(true); prefillTarget(totalSeconds); }}>手动修正时长</button>}
             <div className="playtime-details">
               <div>
                 <span>最近 2 周</span>

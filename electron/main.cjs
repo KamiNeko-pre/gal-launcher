@@ -13,33 +13,102 @@ const {
   ratingPatchForNoMatch
 } = require("./metadata/bangumi.cjs");
 const {
+  normalizeProviderSettings,
+  canProviderServe,
+  activeProvidersFor,
+  runProvider,
+  orderByProviderPriority,
+  tagProviderResults
+} = require("./metadata/provider-settings.cjs");
+const {
   createGalgameWikiClient,
   toMetadataCandidate: toGalgameWikiCandidate,
   toMetadataPatch: toGalgameWikiPatch
 } = require("./metadata/galgamewiki.cjs");
 const { successfulTranslation, translateLongText } = require("./metadata/translation.cjs");
-const { prepareMagpieScaling } = require("./integrations/magpie.cjs");
+const { prepareMagpieScaling, shouldUseWarmMagpieLaunch, shouldTriggerMagpieAfterLaunch, validateMagpiePath } = require("./integrations/magpie.cjs");
+const { needsAdminMagpieChoice, buildAdminMagpieConflictDialog, resolveAdminMagpieChoice } = require("./integrations/admin-magpie-flow.cjs");
 const { applyMagpiePreset, publicMagpiePresets } = require("./integrations/magpie-presets.cjs");
-const { prepareLocaleEmulator, launchLocaleEmulator } = require("./integrations/locale-emulator.cjs");
+const { prepareLocaleEmulator } = require("./integrations/locale-emulator.cjs");
+const { buildLaunchPlan, resolveShortcutLaunch, inspectWorkingDirectory, launchWindowsGame, confirmLaunchObservation } = require("./library/windows-launch.cjs");
 const { isGameEnhancementEnabled } = require("./integrations/game-enhancement.cjs");
 const { createToolManager } = require("./integrations/tool-manager.cjs");
-const { createLibraryRepository } = require("./library/repository.cjs");
+const { createLibraryRepository, validateLibraryShape, SUPPORTED_VERSION } = require("./library/repository.cjs");
+const { vndbTitleFields } = require('./metadata/title-fields.cjs');
+const { mergeLibraryDocumentForSave } = require("./library/document-merge.cjs");
+const { commitSoftDelete } = require("./library/library-transaction.cjs");
 const { normalizeLibraryDocument } = require("./library/bookshelves.cjs");
 const { scanLaunchCandidatesAsync } = require("./library/bulk-import.cjs");
 const { toggleWindowFullscreen } = require("./window/fullscreen.cjs");
+// Plan T12: startup fullscreen is a launcher-machine preference, and the window
+// geometry captured before entering fullscreen so it can be restored.
+const { applyRestoreState, captureRestoreState, startupFullscreenPreference } = require("./window/startup-fullscreen.cjs");
+let startupFullscreenState = { startFullscreen: false, restoreBounds: null, wasMaximized: false };
+
+// The preference file lives beside the library rather than inside it, so
+// exporting or restoring a library never carries a machine-specific setting.
+const launcherPreferencesPath = () => path.join(app.getPath("userData"), "launcher-preferences.json");
+
+function readLauncherPreferences() {
+  try {
+    return JSON.parse(fs.readFileSync(launcherPreferencesPath(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function readLauncherPreferencesStrict() {
+  let contents;
+  try {
+    contents = fs.readFileSync(launcherPreferencesPath(), "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return {};
+    throw error;
+  }
+  const value = JSON.parse(contents);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("启动器偏好文件格式无效");
+  return value;
+}
+
+function writeLauncherPreferences(next) {
+  const target = launcherPreferencesPath();
+  const temporary = `${target}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const contents = JSON.stringify(next, null, 2);
+    fs.writeFileSync(temporary, contents, "utf8");
+    const staged = JSON.parse(fs.readFileSync(temporary, "utf8"));
+    if (JSON.stringify(staged) !== JSON.stringify(next)) throw new Error("启动器偏好暂存校验失败");
+    fs.renameSync(temporary, target);
+    return true;
+  } catch (error) {
+    try { fs.unlinkSync(temporary); } catch { /* the staging file may not exist */ }
+    console.error("[launcher-preferences] failed to save", error);
+    return false;
+  }
+}
+function readProviderSettings() {
+  return normalizeProviderSettings(readLauncherPreferencesStrict().metadataProviders);
+}
 const { createSessionJournal } = require("./library/journal.cjs");
 const { archiveGameImages } = require("./library/asset-archive.cjs");
-const { inspectLaunchTarget, stripTransientInstallationState } = require("./library/launch-target.cjs");
+const { createPortableReader, createPortableWriter } = require("./library/portable-backup.cjs");
+const { mergeIntoRevision, preserveCollectionPreferences, withNextRevision } = require("./library/revision-guard.cjs");
+const { applyPlayTimeAdjustment } = require("./library/play-time-adjustment.cjs");
+const { deriveInstallationStatus, inspectLaunchTarget, stripTransientInstallationState, stripTransientInstallationStates } = require("./library/launch-target.cjs");
 const { createSaveBackup, listSaveBackups, restoreSaveBackup } = require("./library/save-manager.cjs");
-const { captureProcessBaseline, findRunningSessionPids, monitorRootForGame, getChildPids } = require("./play-session/process-tree.cjs");
+const { captureProcessBaseline, monitorRootForGame, getChildPids, normalizeBaseline, readProcessIdentity } = require("./play-session/process-tree.cjs");
+const { observeSessionProcesses } = require("./play-session/session-processes.cjs");
 const {
   clearSessionIfCurrent,
+  applyUnknownFreeze,
   freezeSessionCompletion,
   mergeAuthoritativePlayState,
   persistCompletedSession,
   persistStartedSession,
   releaseGameLaunch,
-  reserveGameLaunch
+  reserveGameLaunch,
+  resumeFromFreeze
 } = require("./play-session/session-state.cjs");
 const { getAppIconPath } = require("./window/icon-path.cjs");
 const { createDomainLimiter } = require("./search/domain-limiter.cjs");
@@ -48,6 +117,25 @@ const { COVER_CANDIDATE_CACHE_VERSION, cachedCoverCandidates, hasCachedCoverCand
 const { isReliableCommunityTitleMatch } = require("./search/community-title-match.cjs");
 const { isLandscapeCoverDimensions } = require("./search/cover-eligibility.cjs");
 const { classifyBulkMetadataCandidates } = require("./metadata/bulk-match-policy.cjs");
+const { createCacheManager, planCacheMigration, CACHE_DIRECTORY_NAMES } = require("./storage/cache-manager.cjs");
+const { createCacheUsageTracker } = require("./storage/cache-usage.cjs");
+const { createWriteGate } = require("./storage/write-gate.cjs");
+const { createCacheMaintenance } = require("./storage/cache-maintenance.cjs");
+const { createIsoMountManager } = require("./library/iso-mount.cjs");
+const { createIsoReleaseRetryManager } = require("./library/iso-release-retry.cjs");
+const { releaseIsoLeasesBeforeQuit } = require("./library/iso-shutdown.cjs");
+const { isoReleaseBlockReason } = require("./library/iso-release-policy.cjs");
+const uncertainIsoLeases = new Set();
+const { resolveIsoVolume } = require("./library/iso-volume.cjs");
+const { getLaunchIconMetadata } = require("./library/launch-icons.cjs");
+const { createMetadataQueue } = require("./library/metadata-queue.cjs");
+const {
+  createTrashRepository,
+  softDeleteGames,
+  restoreGames,
+  listRecentlyRemoved,
+  purgeExpiredTrash
+} = require("./library/trash.cjs");
 
 if (process.env.GAL_LAUNCHER_PERF_USER_DATA) {
   app.setPath("userData", path.resolve(process.env.GAL_LAUNCHER_PERF_USER_DATA));
@@ -101,6 +189,32 @@ const fetch = async (...args) => {
 const libraryRepository = createLibraryRepository({ getUserDataPath: () => app.getPath("userData") });
 const { readLibrary, writeLibrary, readDocument, writeDocument, backupPayload } = libraryRepository;
 let enhancementToolManager;
+let isoMountManager;
+let isoReleaseRetryManager;
+function getIsoMountManager() {
+  if (!isoMountManager) {
+    isoMountManager = createIsoMountManager({
+      helperPath: app.isPackaged ? path.join(process.resourcesPath, "iso-mount.ps1") : path.join(__dirname, "library", "iso-mount.ps1")
+    });
+  }
+  return isoMountManager;
+}
+function releaseIsoLease(leaseId, { notify = true } = {}) {
+  const blockedReason = isoReleaseBlockReason(leaseId, activePlaySessions.values(), uncertainIsoLeases);
+  if (blockedReason) return Promise.resolve({ released: false, blocked: true, reason: blockedReason,
+    error: "游戏仍在运行或尚未确认是否关闭，镜像已保留挂载" });
+  if (!isoReleaseRetryManager) {
+    isoReleaseRetryManager = createIsoReleaseRetryManager({
+      releaseImpl: pendingLeaseId => getIsoMountManager().release(pendingLeaseId)
+    });
+  }
+  return isoReleaseRetryManager.release(leaseId).then(result => {
+    if (notify && result.retryScheduled && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("iso:releasePending", { leaseId, error: result.error || "卷仍在使用" });
+    }
+    return result;
+  });
+}
 function getEnhancementToolManager() {
   if (!enhancementToolManager) {
     enhancementToolManager = createToolManager({
@@ -119,7 +233,9 @@ function getMagpieUserConfigPath() {
   return localAppData ? path.join(localAppData, "Magpie", "config", "v4", "config.json") : "";
 }
 const sessionJournal = createSessionJournal({ getUserDataPath: () => app.getPath("userData") });
-const { read: readJournal, write: writeJournal, add: journalAdd, remove: journalRemove, snapshot: journalSnapshot } = sessionJournal;
+const { read: readJournal, readDiagnosed: readJournalDiagnosed, write: writeJournal, add: journalAdd, remove: journalRemove, snapshot: journalSnapshot } = sessionJournal;
+const trashRepository = createTrashRepository({ getUserDataPath: () => app.getPath("userData") });
+const metadataQueue = createMetadataQueue({ getUserDataPath: () => app.getPath("userData") });
 
 const perfStartedAt = Date.now();
 const perfMarks = {};
@@ -200,7 +316,11 @@ function createWindow() {
   });
   markPerf("browser-window-created");
   mainWindow.on("enter-full-screen", () => mainWindow?.webContents.send("window:fullscreenChanged", true));
-  mainWindow.on("leave-full-screen", () => mainWindow?.webContents.send("window:fullscreenChanged", false));
+  // Plan T12 / FS-02: leaving fullscreen puts the real window back.
+  mainWindow.on("leave-full-screen", () => {
+    applyRestoreState(mainWindow, startupFullscreenState);
+    mainWindow?.webContents.send("window:fullscreenChanged", false);
+  });
   mainWindow.webContents.on("dom-ready", () => markPerf("dom-ready"));
   mainWindow.webContents.on("did-finish-load", () => markPerf("did-finish-load"));
 
@@ -216,12 +336,86 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, "..", "dist", "index.html"));
   }
+
+  // Plan T12 / FS-01: the preference is applied from local state before the
+  // page finishes loading, so the window is never shown small and then snapped
+  // to fullscreen after a transition.
+  const startup = startupFullscreenPreference(readLauncherPreferences());
+  if (startup.fullscreen && mainWindow && !mainWindow.isFullScreen()) {
+    // Capture first: the real bounds are unreadable once fullscreen engages.
+    startupFullscreenState = captureRestoreState(mainWindow);
+    mainWindow.setFullScreen(true);
+  }
 }
 
+let cachedStorageSettings;
+const cacheWriteGate = createWriteGate();
+const cacheMaintenance = createCacheMaintenance({ writeGate: cacheWriteGate });
+const cacheUsageTracker = createCacheUsageTracker();
+function storageSettingsPath() {
+  return path.join(app.getPath("userData"), "library", "storage-settings.json");
+}
+function readStorageSettings() {
+  if (cachedStorageSettings) return cachedStorageSettings;
+  const value = readJsonFile(storageSettingsPath(), {});
+  cachedStorageSettings = value && typeof value === "object" ? value : {};
+  return cachedStorageSettings;
+}
+function writeStorageSettings(next) {
+  const value = next && typeof next === "object" ? next : {};
+  writeJsonFile(storageSettingsPath(), value);
+  cachedStorageSettings = value;
+  return value;
+}
+function activeCacheRoot() {
+  const configured = String(readStorageSettings().cacheRoot || "").trim();
+  return configured ? path.resolve(configured) : path.join(app.getPath("userData"), "library");
+}
+function getCacheManager() {
+  return createCacheManager({ cacheRoot: activeCacheRoot(), isFileInUse: filePath => cacheUsageTracker.isInUse(filePath) });
+}
+function configuredCacheLimitBytes() {
+  const limitBytes = Number(readStorageSettings().cacheLimitBytes);
+  return Number.isSafeInteger(limitBytes) && limitBytes >= 0 ? limitBytes : 1024 * 1024 * 1024;
+}
+async function withCacheWrite(operation) {
+  const result = await cacheWriteGate.withWrite(operation);
+  await cacheMaintenance.enforceAfterWrite({
+    getLimitBytes: configuredCacheLimitBytes,
+    getTotalBytes: () => getCacheManager().getStats().totalBytes,
+    cleanToLimit: limitBytes => getCacheManager().cleanToLimit(limitBytes)
+  });
+  return result;
+}
 function assetDir(name) {
-  const dir = path.join(app.getPath("userData"), "library", name);
+  const cacheDirectories = new Set(["cover-candidate-cache", "cover-candidates"]);
+  const base = cacheDirectories.has(name) ? activeCacheRoot() : path.join(app.getPath("userData"), "library");
+  const dir = path.join(base, name);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+function getProtectedStorageStats() {
+  const root = path.join(app.getPath("userData"), "library");
+  const cacheNames = new Set(CACHE_DIRECTORY_NAMES);
+  let fileCount = 0;
+  let bytes = 0;
+  const visit = (directory, depth) => {
+    let entries;
+    try { entries = fs.readdirSync(directory, { withFileTypes: true }); }
+    catch { return; }
+    for (const entry of entries) {
+      if (depth === 0 && cacheNames.has(entry.name)) continue;
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) visit(fullPath, depth + 1);
+      else if (entry.isFile()) {
+        try { bytes += fs.statSync(fullPath).size; fileCount += 1; } catch {}
+      }
+    }
+  };
+  visit(root, 0);
+  return { fileCount, bytes };
 }
 
 function readJsonFile(filePath, fallback) {
@@ -238,13 +432,20 @@ function writeJsonFile(filePath, value) {
 }
 
 async function normalizeLibraryForRuntime(games) {
-  if (!Array.isArray(games)) return [];
+  if (!Array.isArray(games)) return { games: [], recovered: [] };
   const nowMs = Date.now();
-  const journal = readJournal();
+  const { journal, damaged, reason } = readJournalDiagnosed();
+  if (damaged) {
+    // Losing the journal means losing every in-flight session's time, so this is
+    // a data problem the user needs to know about, not a debug line.
+    console.error(`[play-session] session journal is damaged (${reason}); in-flight sessions will be reconstructed from the library document`);
+  }
   let changed = false;
   let journalChanged = false;
+  // Sessions whose time had to be reconstructed rather than observed. Surfaced
+  // so an under-count is visible instead of being discovered months later.
+  const recoveredSessions = [];
   const normalized = [];
-  const MAX_RECOVERY_SECONDS = 24 * 3600; // 24-hour cap for crash recovery
 
   for (const game of games) {
     const stored = stripTransientInstallationState(game);
@@ -274,31 +475,31 @@ async function normalizeLibraryForRuntime(games) {
         // Only recover if a matching journal entry proves this was a real session
         const journalEntry = journal[next.currentSessionId];
         if (journalEntry) {
-          const baselinePids = Array.isArray(journalEntry.baselinePids) ? journalEntry.baselinePids : [];
-          const pids = await findRunningSessionPids({
-            trackedPids: [],
-            baselinePids,
-            monitorRoot: monitorRootForGame(next)
-          });
-          if (pids === null || pids.length > 0) {
+          // A journal written before the observation protocol has a plain pid
+          // array; a null baseline there means "unknown", never "empty".
+          const baselinePids = normalizeBaseline(journalEntry.baselinePids)
+            ? journalEntry.baselinePids
+            : { state: "unknown", reason: "legacy-journal-baseline" };
+          const recoveredObservation = await observeSessionProcesses(journalEntry.trackedIdentities || []);
+          const pids = recoveredObservation.state === 'known' ? recoveredObservation.pids : null;
+          const confirmedSeconds = journalEntry.snapshotClock === "monotonic-v1" && Number.isFinite(journalEntry.snapshotSeconds)
+            ? Math.max(0, journalEntry.snapshotSeconds) : 0;
+          if (pids !== null && pids.length > 0) {
             // Game still running — resume monitoring
-            startPlaySession(next, next.currentSessionId, next.currentSessionStartedAt, pids, startedMs, baselinePids);
+            startPlaySession(next, next.currentSessionId, next.currentSessionStartedAt, pids, startedMs, baselinePids, journalEntry.monitorRoot || monitorRootForGame(next), { accruedSecondsAtStart: confirmedSeconds, trackedIdentities: recoveredObservation.identities });
           } else {
-            // Crashed: prefer exact snapshot from before-quit, fall back to wall clock with 24h cap
-            let recoveryDuration;
-            if (typeof journalEntry.snapshotSeconds === "number" && journalEntry.snapshotSeconds >= 0) {
-              recoveryDuration = Math.min(journalEntry.snapshotSeconds, MAX_RECOVERY_SECONDS);
-            } else {
-              const computedSeconds = Math.round((nowMs - startedMs) / 1000);
-              recoveryDuration = Math.max(0, Math.min(computedSeconds, MAX_RECOVERY_SECONDS));
-            }
+            // Recover only the last confirmed monotonic snapshot.
+            const recoveryDuration = confirmedSeconds;
+            const recoveredSessionId = next.currentSessionId;
             next.totalPlaySeconds += recoveryDuration;
             const sessions = Array.isArray(next.sessions) ? next.sessions : [];
             sessions.push({
               sessionId: next.currentSessionId,
               startedAt: next.currentSessionStartedAt,
-              endedAt: new Date(nowMs).toISOString(),
-              durationSeconds: recoveryDuration
+              endedAt: journalEntry.snapshotAt || next.currentSessionStartedAt,
+              durationSeconds: recoveryDuration,
+              recovered: true,
+              monitorInterrupted: true
             });
             next.sessions = sessions.slice(-50);
             next.currentSessionId = null;
@@ -306,11 +507,14 @@ async function normalizeLibraryForRuntime(games) {
             changed = true;
 
             // Clean up journal entry
-            delete journal[next.currentSessionId];
+            delete journal[recoveredSessionId];
             journalChanged = true;
+            recoveredSessions.push({ gameId: next.id, title: next.title, durationSeconds: recoveryDuration, needsReview: true });
           }
         } else {
-          // No journal entry — orphan session fields, just clear them
+          // A timestamp proves that a launch happened, not that the process
+          // kept running through a crash or an offline day. Leave totals intact.
+          recoveredSessions.push({ gameId: next.id, title: next.title, durationSeconds: 0, needsReview: true });
           next.currentSessionId = null;
           next.currentSessionStartedAt = null;
           changed = true;
@@ -331,7 +535,17 @@ async function normalizeLibraryForRuntime(games) {
 
   if (changed) writeLibrary(normalized);
   if (journalChanged) writeJournal(journal);
-  return normalized;
+  const resolved = normalized.map(game => {
+    const installationStatus = deriveInstallationStatus(game, {
+      fsImpl: fs,
+      readShortcutLink: shortcutPath => shell.readShortcutLink(shortcutPath)
+    });
+    const active = [...activePlaySessions.values()].find(session => session.gameId === game.id);
+    const observation = active ? sessionObservation(active) : null;
+    const runtimeGame = observation ? { ...game, currentSessionObservedSeconds: observation.seconds, currentSessionObservedAt: observation.observedAt, currentSessionMonitoringState: observation.state } : game;
+    return installationStatus ? { ...runtimeGame, installationStatus } : runtimeGame;
+  });
+  return { games: resolved, recovered: recoveredSessions };
 }
 
 function guessTitleFromPath(filePath) {
@@ -932,139 +1146,190 @@ async function getVndbById(id) {
 }
 
 async function downloadOnlineImage(url, id, dirName) {
-  if (!url) return "";
-  const ext = path.extname(new URL(url).pathname).toLowerCase() || ".jpg";
-  const safeExt = [".jpg", ".jpeg", ".png", ".webp"].includes(ext) ? ext : ".jpg";
-  const filePath = path.join(assetDir(dirName), `${id}${safeExt}`);
-  if (fs.existsSync(filePath) && fs.statSync(filePath).size > 0) return filePath;
+  return withCacheWrite(async () => {
+    if (!url) return "";
+    const ext = path.extname(new URL(url).pathname).toLowerCase() || ".jpg";
+    const safeExt = [".jpg", ".jpeg", ".png", ".webp"].includes(ext) ? ext : ".jpg";
+    const filePath = path.join(assetDir(dirName), `${id}${safeExt}`);
+    if (fs.existsSync(filePath) && fs.statSync(filePath).size > 0) return filePath;
 
-  const response = await fetch(url, {
-    headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" },
-    signal: AbortSignal.timeout(8000)
+    const response = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) return "";
+    fs.writeFileSync(filePath, Buffer.from(await response.arrayBuffer()));
+    return filePath;
   });
-  if (!response.ok) return "";
-  fs.writeFileSync(filePath, Buffer.from(await response.arrayBuffer()));
-  return filePath;
 }
 
-async function enrichOnlineMetadata(game) {
-  const candidates = await searchMetadataCandidates(game, "");
+async function enrichOnlineMetadata(game, settings = readProviderSettings()) {
+  const candidates = await searchMetadataCandidates(game, "", settings);
   const best = candidates[0];
   if (!best || best.confidence < 0.72) {
     return { confidence: best?.confidence || 0, source: "none" };
   }
-  return hydrateMetadataCandidate(game, best);
+  return hydrateMetadataCandidate(game, best, { settings });
 }
 
-async function enrichBulkMetadata(game) {
-  const candidates = await searchMetadataCandidates(game, "");
+async function enrichBulkMetadata(game, settings = readProviderSettings()) {
+  const candidates = await searchMetadataCandidates(game, "", settings);
   const decision = classifyBulkMetadataCandidates(candidates);
   if (decision.kind !== "apply") return decision;
-  return { kind: "apply", metadata: await hydrateMetadataCandidate(game, decision.candidate) };
+  return { kind: "apply", metadata: await hydrateMetadataCandidate(game, decision.candidate, { settings }) };
 }
 
-async function searchMetadataCandidates(game, keyword = "") {
+function mergeMetadataForStorage(game, metadata) {
+  const manual = new Set(Array.isArray(game.metadataManualFields) ? game.metadataManualFields : []);
+  const cjk = /[\u3400-\u9fff]/;
+  const descriptionOriginal = metadata.descriptionOriginal || game.descriptionOriginal || (!cjk.test(metadata.description || game.description || "") ? (metadata.description || game.description || "") : "");
+  const translated = metadata.descriptionZh || ((metadata.translationStatus === "success" || metadata.translationStatus === "already_zh") ? metadata.description || "" : "");
+  const next = { ...game };
+  const field = (key, fallback = "") => { if (!manual.has(key) && metadata[key]) next[key] = metadata[key]; else if (next[key] === undefined) next[key] = fallback; };
+  field("title", game.title);
+  field("originalTitle", game.originalTitle);
+  field("developer", game.developer);
+  field("releaseDate", game.releaseDate);
+  if (!manual.has("description")) {
+    next.description = translated || game.descriptionZh || descriptionOriginal || game.description;
+    next.descriptionOriginal = descriptionOriginal;
+    next.descriptionZh = translated || game.descriptionZh;
+    next.translationStatus = metadata.translationStatus || game.translationStatus;
+    next.translationUpdatedAt = metadata.translationUpdatedAt || game.translationUpdatedAt;
+    next.descriptionSourceHash = metadata.descriptionSourceHash || game.descriptionSourceHash;
+  }
+  if (!manual.has("coverPath") && !game.coverPath && metadata.coverPath) next.coverPath = metadata.coverPath;
+  if (!manual.has("backgroundPath") && !game.backgroundPath && (metadata.backgroundPath || metadata.coverPath)) next.backgroundPath = metadata.backgroundPath || metadata.coverPath;
+  if (!manual.has("tags") && Array.isArray(metadata.tags) && metadata.tags.length) next.tags = metadata.tags;
+  next.metadataSource = metadata.metadataSource || metadata.source || game.metadataSource;
+  next.metadataSourceId = metadata.metadataSourceId || metadata.sourceId || game.metadataSourceId;
+  next.metadataConfidence = metadata.metadataConfidence ?? metadata.confidence ?? game.metadataConfidence;
+  next.metadataReviewCandidates = undefined;
+  next.metadataReviewQueuedAt = undefined;
+  next.updatedAt = new Date().toISOString();
+  return next;
+}
+
+function emitMetadataProgress(progress) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("metadata:progress", progress);
+}
+
+function startMetadataQueue() {
+  const summary = metadataQueue.summary();
+  if (!summary.remaining) return Promise.resolve(summary);
+  return metadataQueue.run(async (task) => {
+    const game = task.game || readLibrary().find(item => item.id === task.gameId);
+    if (!game) return { kind: "unmatched", confidence: 0 };
+    const result = await enrichBulkMetadata(game, readProviderSettings());
+    const games = readLibrary();
+    const index = games.findIndex(item => item.id === game.id);
+    if (index >= 0) {
+      if (result.kind === "apply") games[index] = mergeMetadataForStorage(games[index], result.metadata);
+      else if (result.kind === "review") games[index] = { ...games[index], metadataReviewCandidates: result.candidates, metadataReviewQueuedAt: new Date().toISOString() };
+      writeLibrary(games);
+    }
+    return result;
+  }, { onProgress: (progress, task) => emitMetadataProgress({ ...progress, task }) });
+}
+
+async function searchMetadataCandidates(game, keyword = "", settings = readProviderSettings()) {
   const queries = keyword ? [keyword, ...titleQueriesFor({ ...game, title: keyword, originalTitle: keyword })] : titleQueriesFor(game);
-  const matches = [];
-  const galgameWikiMatches = [];
   let completedQueries = 0;
   const uniqueQueries = Array.from(new Set(queries)).slice(0, 10);
-  await Promise.all(
-    uniqueQueries.map((query) => coverDomainLimiter.run("https://api.vndb.org", 3, async () => {
-      try {
-        const results = await searchVndb(query);
-        completedQueries++;
-        for (const vn of results) {
-          const confidence = scoreVnCandidate(query, vn);
-          if (confidence >= 0.5) matches.push({ vn, confidence, query });
-        }
-      } catch {
-        // Independent fallback sources continue below.
+  const providers = activeProvidersFor(settings, "basic");
+  if (!providers.length) throw new Error("所有基础资料源都已关闭，请至少开启一个来源");
+  for (const provider of providers) {
+    if (provider.id === "vndb") {
+      const groups = await runProvider(settings, "vndb", "basic", () => Promise.all(
+        uniqueQueries.map((query) => coverDomainLimiter.run("https://api.vndb.org", 3, async () => {
+          try {
+            const results = await searchVndb(query);
+            completedQueries++;
+            return results.map(vn => ({ vn, confidence: scoreVnCandidate(query, vn), query }))
+              .filter(match => match.confidence >= 0.5);
+          } catch { return []; }
+        }))
+      ));
+      const bestById = new Map();
+      for (const match of groups.flat()) {
+        const existing = bestById.get(match.vn.id);
+        if (!existing || existing.confidence < match.confidence) bestById.set(match.vn.id, match);
       }
-    }))
-  );
-
-  // The community source is intentionally a fallback: it is useful on direct
-  // Chinese networks, but should not add 1–3 detail requests to every VNDB hit.
-  if (!matches.length && uniqueQueries[0]) {
-    await coverDomainLimiter.run("https://www.galgamewiki.com", 1, async () => {
+      if (!bestById.size) continue;
+      const candidates = [...bestById.values()].sort((a, b) => b.confidence - a.confidence).map(({ vn, confidence, query }) => ({
+        source: "vndb", providerId: "vndb", sourceId: vn.id, confidence, matchedQuery: query,
+        title: pickPreferredTitle(vn), originalTitle: vn.alttitle || vn.title || "",
+        developer: (vn.developers || []).map(item => item.name).filter(Boolean).join(", "),
+        releaseDate: vn.released || "", descriptionPreview: stripMarkup(vn.description || "").slice(0, 220),
+        coverUrl: canProviderServe(settings, "vndb", "image") ? vn.image?.url || "" : ""
+      }));
+      return candidates.slice(0, 8);
+    }
+    if (provider.id === "community" && uniqueQueries[0]) {
+      const candidates = await runProvider(settings, "community", "basic", () => coverDomainLimiter.run("https://www.galgamewiki.com", 1, async () => {
       try {
         const results = await galgameWikiClient.search(uniqueQueries[0]);
         completedQueries++;
-        for (const item of results) {
+        return results.map(item => {
           const candidate = toGalgameWikiCandidate(uniqueQueries[0], item, similarity);
-          if (candidate.confidence >= 0.5) galgameWikiMatches.push(candidate);
-        }
-      } catch {
-        // VNDB and Bangumi remain usable if the community source is unavailable.
-      }
-    });
-  }
-
-  if (!matches.length && !galgameWikiMatches.length) {
-    const fallback = await Promise.allSettled(uniqueQueries.slice(0, 4).map(async (query) => {
-      const response = await directNetworkClient.requestJson("https://api.bgm.tv/v0/search/subjects", {
-        method: "POST", headers: { "Content-Type": "application/json", "User-Agent": `Gal Launcher/${app.getVersion()}` },
-        body: JSON.stringify({ keyword: query, filter: { type: [4] }, sort: "match" }), timeoutMs: 6000
-      });
-      if (response.status !== "success" || !Array.isArray(response.data?.data)) throw new Error("Bangumi unavailable");
-      completedQueries++;
-      return response.data.data.map(item => ({
-        source: "bangumi", sourceId: String(item.id),
-        confidence: Math.max(similarity(query, item.name || ""), similarity(query, item.name_cn || "")),
-        matchedQuery: query, title: item.name_cn || item.name || "", originalTitle: item.name || "",
-        developer: "", releaseDate: item.date || "", descriptionPreview: stripMarkup(item.summary || "").slice(0, 220),
-        coverUrl: item.images?.large || item.images?.common || ""
-      })).filter(item => item.confidence >= 0.5);
-    }));
-    const byId = new Map();
-    for (const result of fallback) if (result.status === "fulfilled") for (const item of result.value) {
-      if (!byId.has(item.sourceId) || byId.get(item.sourceId).confidence < item.confidence) byId.set(item.sourceId, item);
+          return { ...candidate, source: "galgamewiki", providerId: "community" };
+        }).filter(candidate => candidate.confidence >= 0.5);
+      } catch { return []; }
+      }));
+      if (candidates.length) return candidates.slice(0, 8);
+      continue;
     }
-    if (byId.size) return [...byId.values()].sort((a, b) => b.confidence - a.confidence).slice(0, 8);
-    if (!completedQueries) throw new Error("资料搜索失败：VNDB、GalgameWiki 和 Bangumi 均不可用，请检查网络后重试");
+    if (provider.id === "bangumi") {
+      const fallback = await runProvider(settings, "bangumi", "basic", () => Promise.allSettled(uniqueQueries.slice(0, 4).map(async query => {
+        const response = await directNetworkClient.requestJson("https://api.bgm.tv/v0/search/subjects", {
+          method: "POST", headers: { "Content-Type": "application/json", "User-Agent": `Gal Launcher/${app.getVersion()}` },
+          body: JSON.stringify({ keyword: query, filter: { type: [4] }, sort: "match" }), timeoutMs: 6000
+        });
+        if (response.status !== "success" || !Array.isArray(response.data?.data)) throw new Error("Bangumi unavailable");
+        completedQueries++;
+        return response.data.data.map(item => ({
+          source: "bangumi", providerId: "bangumi", sourceId: String(item.id),
+          confidence: Math.max(similarity(query, item.name || ""), similarity(query, item.name_cn || "")),
+          matchedQuery: query, title: item.name_cn || item.name || "", originalTitle: item.name || "",
+          developer: "", releaseDate: item.date || "", descriptionPreview: stripMarkup(item.summary || "").slice(0, 220),
+          coverUrl: canProviderServe(settings, "bangumi", "image") ? item.images?.large || item.images?.common || "" : ""
+        })).filter(item => item.confidence >= 0.5);
+      })));
+      const byId = new Map();
+      for (const result of fallback) if (result.status === "fulfilled") for (const item of result.value) {
+        if (!byId.has(item.sourceId) || byId.get(item.sourceId).confidence < item.confidence) byId.set(item.sourceId, item);
+      }
+      if (byId.size) return [...byId.values()].sort((a, b) => b.confidence - a.confidence).slice(0, 8);
+    }
   }
-
-  const bestById = new Map();
-  for (const match of matches.sort((a, b) => b.confidence - a.confidence)) {
-    const existing = bestById.get(match.vn.id);
-    if (!existing || match.confidence > existing.confidence) bestById.set(match.vn.id, match);
-  }
-
-  const vndbCandidates = Array.from(bestById.values())
-    .sort((a, b) => b.confidence - a.confidence)
-    .map(({ vn, confidence, query }) => ({
-      source: "vndb",
-      sourceId: vn.id,
-      confidence,
-      matchedQuery: query,
-      title: pickPreferredTitle(vn),
-      originalTitle: vn.alttitle || vn.title || "",
-      developer: (vn.developers || []).map((item) => item.name).filter(Boolean).join(", "),
-      releaseDate: vn.released || "",
-      descriptionPreview: stripMarkup(vn.description || "").slice(0, 220),
-      coverUrl: vn.image?.url || ""
-    }));
-
-  return [...vndbCandidates, ...galgameWikiMatches]
-    .sort((a, b) => b.confidence - a.confidence)
-    .slice(0, 8);
+  if (!completedQueries) throw new Error("资料搜索失败：所有启用的资料源均不可用，请检查网络后重试");
+  return [];
 }
 
-async function hydrateMetadataCandidate(game, candidate, { forceTranslation = false } = {}) {
+async function hydrateMetadataCandidate(game, candidate, { forceTranslation = false, settings = readProviderSettings() } = {}) {
+  const providerId = candidate?.source === "galgamewiki" ? "community" : candidate?.source;
+  if (!canProviderServe(settings, providerId, "basic")) throw new Error("该资料来源已关闭，无法应用候选");
+  if (forceTranslation && !canProviderServe(settings, providerId, "translation")) throw new Error("该资料来源的简介翻译已关闭");
   if (candidate.source === "galgamewiki") {
-    const item = await galgameWikiClient.getById(candidate.sourceId);
-    return toGalgameWikiPatch(item, candidate.confidence);
+    const [item] = await runProvider(settings, "community", "basic", () => galgameWikiClient.getById(candidate.sourceId));
+    const metadata = toGalgameWikiPatch(item, candidate.confidence);
+    if (!canProviderServe(settings, "community", "image")) {
+      metadata.coverPath = "";
+      metadata.backgroundPath = "";
+    }
+    return metadata;
   }
   if (candidate.source === "bangumi") {
     if (!/^\d+$/.test(String(candidate.sourceId))) throw new Error("无效的 Bangumi 条目");
-    const result = await directNetworkClient.requestJson(`https://api.bgm.tv/v0/subjects/${candidate.sourceId}`, {
+    const [result] = await runProvider(settings, "bangumi", "basic", () => directNetworkClient.requestJson(`https://api.bgm.tv/v0/subjects/${candidate.sourceId}`, {
       headers: { "User-Agent": `Gal Launcher/${app.getVersion()}` }, timeoutMs: 6000
-    });
+    }));
     if (result.status !== "success" || !result.data?.id) throw new Error("备用资料加载失败，请稍后重试");
     const item = result.data;
     const original = stripMarkup(item.summary || "");
-    const translated = await translateToChinese(original);
+    const translated = canProviderServe(settings, "bangumi", "translation")
+      ? await translateToChinese(original)
+      : { text: original, status: "empty" };
     const chinese = ["success", "already_zh"].includes(translated.status) ? translated.text : "";
     return {
       source: "bangumi", sourceId: String(item.id), confidence: candidate.confidence,
@@ -1073,16 +1338,19 @@ async function hydrateMetadataCandidate(game, candidate, { forceTranslation = fa
       description: translated.text, descriptionOriginal: original, descriptionZh: chinese,
       descriptionSourceHash: crypto.createHash("sha256").update(original, "utf8").digest("hex"),
       translationStatus: translated.status, translationUpdatedAt: new Date().toISOString(),
-      coverPath: item.images?.large || item.images?.common || ""
+      coverPath: canProviderServe(settings, "bangumi", "image") ? item.images?.large || item.images?.common || "" : ""
     };
   }
-  const vn = (await getVndbById(candidate.sourceId)) || (await searchVndb(candidate.title || "")).find((item) => item.id === candidate.sourceId);
+  const [vn] = await runProvider(settings, "vndb", "basic", async () =>
+    (await getVndbById(candidate.sourceId)) || (await searchVndb(candidate.title || "")).find((item) => item.id === candidate.sourceId));
   if (!vn) return { confidence: 0, source: "none" };
-  const coverPath = vn.image?.url || "";
+  const coverPath = canProviderServe(settings, "vndb", "image") ? vn.image?.url || "" : "";
   const descriptionOriginal = stripMarkup(vn.description || "");
   const descriptionSourceHash = crypto.createHash("sha256").update(descriptionOriginal, "utf8").digest("hex");
   let translation = { text: descriptionOriginal, status: "failed" };
-  if (!forceTranslation && game.descriptionSourceHash === descriptionSourceHash && game.descriptionZh) {
+  if (!canProviderServe(settings, "vndb", "translation")) {
+    translation = { text: descriptionOriginal, status: "empty" };
+  } else if (!forceTranslation && game.descriptionSourceHash === descriptionSourceHash && game.descriptionZh) {
     translation = { text: game.descriptionZh, status: "success" };
   } else {
     try { translation = await translateToChinese(descriptionOriginal); } catch { /* preserve the original description */ }
@@ -1095,7 +1363,7 @@ async function hydrateMetadataCandidate(game, candidate, { forceTranslation = fa
     sourceId: vn.id,
     confidence: candidate.confidence || 0,
     title,
-    originalTitle: vn.alttitle || vn.title || "",
+    ...vndbTitleFields(vn),
     developer,
     releaseDate: vn.released || "",
     description: translation.text,
@@ -1222,43 +1490,45 @@ function readCoverCandidateCache(game) {
 }
 
 function writeCoverCandidateCache(game, candidates) {
-  writeJsonFile(coverCachePath(game), {
+  return withCacheWrite(async () => writeJsonFile(coverCachePath(game), {
     version: COVER_CANDIDATE_CACHE_VERSION,
     updatedAt: new Date().toISOString(),
     candidates
-  });
+  }));
 }
 
 async function downloadCandidate(game, url, source, sourceWeight, reason) {
-  if (!url) return null;
-  const filePath = candidateFilePath(game, url, source.toLowerCase().replace(/[^a-z0-9]+/g, ""));
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
-    const response = await fetchCover(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" },
-      signal: AbortSignal.timeout(30000)
-    });
-    if (!response.ok) { console.log(`[cover] ${source} download failed: HTTP ${response.status} — ${url.slice(0, 80)}`); return null; }
-    fs.writeFileSync(filePath, Buffer.from(await response.arrayBuffer()));
-  }
-
-  const scored = coverCandidateScore(filePath, sourceWeight + urlHintScore(url));
-  if (!scored) {
-    if (!process.env.COVER_QUIET) {
-      const dim = imageDimensions(filePath);
-      console.log(`[cover] ${source} rejected: ${dim.width}x${dim.height} ratio=${dim.ratio?.toFixed(2)} (min 1080x600, ratio 1.18-2.8) — ${path.basename(filePath)}`);
+  return withCacheWrite(async () => {
+    if (!url) return null;
+    const filePath = candidateFilePath(game, url, source.toLowerCase().replace(/[^a-z0-9]+/g, ""));
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
+      const response = await fetchCover(url, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" },
+        signal: AbortSignal.timeout(30000)
+      });
+      if (!response.ok) { console.log(`[cover] ${source} download failed: HTTP ${response.status} — ${url.slice(0, 80)}`); return null; }
+      fs.writeFileSync(filePath, Buffer.from(await response.arrayBuffer()));
     }
-    return null;
-  }
-  return {
-    id: crypto.createHash("sha1").update(`${source}:${url}`).digest("hex"),
-    title: path.basename(filePath),
-    source,
-    path: filePath,
-    width: scored.width,
-    height: scored.height,
-    score: scored.score,
-    reason
-  };
+
+    const scored = coverCandidateScore(filePath, sourceWeight + urlHintScore(url));
+    if (!scored) {
+      if (!process.env.COVER_QUIET) {
+        const dim = imageDimensions(filePath);
+        console.log(`[cover] ${source} rejected: ${dim.width}x${dim.height} ratio=${dim.ratio?.toFixed(2)} (min 1080x600, ratio 1.18-2.8) — ${path.basename(filePath)}`);
+      }
+      return null;
+    }
+    return {
+      id: crypto.createHash("sha1").update(`${source}:${url}`).digest("hex"),
+      title: path.basename(filePath),
+      source,
+      path: filePath,
+      width: scored.width,
+      height: scored.height,
+      score: scored.score,
+      reason
+    };
+  });
 }
 
 function coverSourcePriority(source) {
@@ -1394,7 +1664,12 @@ async function searchBangumiApiItems(query) {
     .sort((a, b) => b.confidence - a.confidence || b.scoreCount - a.scoreCount);
 }
 
-async function lookupBangumiRating(game) {
+async function lookupBangumiRating(game, settings = readProviderSettings()) {
+  const result = await runProvider(settings, "bangumi", "rating", () => lookupBangumiRatingFromSource(game));
+  return result[0] || {};
+}
+
+async function lookupBangumiRatingFromSource(game) {
   if (Number(game?.bgmId) > 0) {
     try {
       const response = await fetch(`https://api.bgm.tv/v0/subjects/${Number(game.bgmId)}`, {
@@ -1633,7 +1908,7 @@ async function lzacgCandidatesForArticle(game, article) {
 async function findLzacgCandidates(game, options = {}) {
   const baseQueries = rawTitleQueriesFor(game).slice(0, options.fast ? 6 : 10);
   const onlineQueries = [];
-  if (!options.fast) {
+  if (!options.fast && canProviderServe(options.settings || readProviderSettings(), "vndb", "basic")) {
     const vnSettled = await Promise.allSettled(baseQueries.slice(0, 4).map((query) => searchVndb(query)));
     for (const item of vnSettled) {
       if (item.status !== "fulfilled") continue;
@@ -2195,24 +2470,28 @@ async function bangumiOfficialLinks(query) {
   return Array.from(new Set(output));
 }
 
-async function findCoverCandidates(game) {
+async function findCoverCandidates(game, settings = readProviderSettings(), options = {}) {
   return coverSearchAttempts.run([], async () => {
-  const cached = readCoverCandidateCache(game);
-  if (hasCachedCoverCandidates(cached)) return cached;
+  const cached = orderByProviderPriority(settings, "image", readCoverCandidateCache(game));
+  if (!options.forceRefresh && hasCachedCoverCandidates(cached)) return cached;
 
   const localCandidates = [
     existingCoverCandidate(game)
   ].filter(Boolean);
 
-  const sourceLabels = ["Steam", "Lzacg", "VNDB(screenshot)", "VNDB(image)"];
+  const sourceLabels = ["Steam", "Lzacg", "VNDB(screenshot)", "VNDB(image)", "Bangumi"];
   const fastResults = await Promise.allSettled([
-    findSteamCandidates(game),
-    findLzacgCandidates(game, { fast: true }),
-    findVndbScreenshotCandidates(game),
-    findVndbImageCandidates(game)
+    runProvider(settings, "steam", "image", () => findSteamCandidates(game)),
+    runProvider(settings, "community", "image", () => findLzacgCandidates(game, { fast: true, settings })),
+    runProvider(settings, "vndb", "image", () => findVndbScreenshotCandidates(game)),
+    runProvider(settings, "vndb", "image", () => findVndbImageCandidates(game)),
+    runProvider(settings, "bangumi", "image", () => findBangumiCoverCandidates(game))
   ]);
-  const fastGroups = fastResults.map((result) =>
-    result.status === "fulfilled" && Array.isArray(result.value) ? result.value : []
+  const fastProviderIds = ["steam", "community", "vndb", "vndb", "bangumi"];
+  const fastGroups = fastResults.map((result, index) =>
+    result.status === "fulfilled" && Array.isArray(result.value)
+      ? tagProviderResults(fastProviderIds[index], result.value)
+      : []
   );
   if (!process.env.COVER_QUIET) {
     for (let i = 0; i < fastResults.length; i++) {
@@ -2230,11 +2509,13 @@ async function findCoverCandidates(game) {
   if (strongCount < 3) {
     const slowLabels = ["VNDB(official)", "Lzacg(slow)"];
     const slowResults = await Promise.allSettled([
-      findVndbOfficialCandidates(game),
-      findLzacgCandidates(game, { fast: false })
+      runProvider(settings, "vndb", "image", () => findVndbOfficialCandidates(game)),
+      runProvider(settings, "community", "image", () => findLzacgCandidates(game, { fast: false, settings }))
     ]);
-    const slowGroups = slowResults.map((result) =>
-      result.status === "fulfilled" && Array.isArray(result.value) ? result.value : []
+    const slowGroups = slowResults.map((result, index) =>
+      result.status === "fulfilled" && Array.isArray(result.value)
+        ? tagProviderResults(index === 0 ? "vndb" : "community", result.value)
+        : []
     );
     if (!process.env.COVER_QUIET) {
       for (let i = 0; i < slowResults.length; i++) {
@@ -2251,44 +2532,222 @@ async function findCoverCandidates(game) {
   if (summary.status === "network_error") {
     throw new Error("横版图搜索失败：外部来源均不可用，请检查网络或代理后重试");
   }
-  if (candidates.length) writeCoverCandidateCache(game, candidates);
+  candidates = orderByProviderPriority(settings, "image", candidates);
+  if (candidates.length) await writeCoverCandidateCache(game, candidates);
   return candidates;
   });
 }
 
-ipcMain.handle("library:load", async () => normalizeLibraryForRuntime(readLibrary()));
+// A blocked library must not look like an empty one: the renderer needs the
+// recovery reason so it can offer a backup instead of silently starting empty.
+function libraryBlockedPayload(error) {
+  return {
+    state: "blocked",
+    kind: error?.kind || "unreadable",
+    message: error instanceof Error ? error.message : String(error),
+    path: error?.libraryPath || libraryRepository.dataPath()
+  };
+}
+
+// Plan T06: browsing preferences are part of the library document, so they are
+// saved through the main process and covered by the same transaction as games.
+ipcMain.handle("library:saveCollectionPreferences", (_event, preferences) => {
+  if (!preferences || typeof preferences !== "object" || Array.isArray(preferences)) {
+    throw new Error("集合偏好格式不正确");
+  }
+  const stored = readDocument();
+  writeDocument({ ...stored, collectionPreferences: preferences });
+});
+
+ipcMain.handle("library:status", () => {
+  const status = libraryRepository.libraryStatus();
+  return { state: status.state, kind: status.kind, message: status.message, path: status.path };
+});
+
+ipcMain.handle("library:load", async () => {
+  try {
+    const { games, recovered } = await normalizeLibraryForRuntime(readLibrary());
+    return { games, recoveredSessions: recovered };
+  } catch (error) {
+    const blocked = libraryBlockedPayload(error);
+    return { __blocked: blocked, games: [], bookshelves: [], version: 2, recentlyRemoved: [] };
+  }
+});
 
 ipcMain.handle("library:loadDocument", async () => {
-  const document = readDocument();
-  return { ...document, games: await normalizeLibraryForRuntime(document.games) };
+  try {
+    const document = readDocument();
+    const purged = trashRepository.purgeExpired();
+    const normalized = await normalizeLibraryForRuntime(document.games);
+    return {
+      ...document,
+      games: normalized.games,
+      recoveredSessions: normalized.recovered,
+      recentlyRemoved: listRecentlyRemoved(purged.trash)
+    };
+  } catch (error) {
+    return { ...libraryBlockedPayload(error), games: [], bookshelves: [], version: 2, recentlyRemoved: [] };
+  }
 });
 
-ipcMain.handle("library:save", (_event, games) => {
-  const merged = mergeAuthoritativePlayState(games, readLibrary());
-  writeLibrary(archiveGameImages(merged, app.getPath("userData")));
+// archiveGameImages maps over a GAMES ARRAY and returns a games array. Handing it
+// a whole document silently yields [] because the document is not an array, and
+// that empty array is then written back as the entire library. Going through this
+// helper keeps the array/document boundary in one place.
+function withArchivedImages(document) {
+  const games = Array.isArray(document?.games) ? document.games : [];
+  return { ...document, games: archiveGameImages(games, app.getPath("userData")) };
+}
+
+  ipcMain.handle("library:save", (_event, games) => {
+    const stripped = stripTransientInstallationStates(games).games;
+    const stored = readDocument();
+    const tombstonedIds = trashRepository.read().entries.map(entry => entry.id);
+    const guarded = mergeIntoRevision({ ...stored, games: stripped }, stored);
+    const merged = mergeLibraryDocumentForSave(guarded, stored, {
+      tombstonedIds,
+      mergePlayState: mergeAuthoritativePlayState
+    });
+    return writeDocument(withArchivedImages(
+      preserveCollectionPreferences(withNextRevision(merged), stored)
+    ));
+  });
+
+  ipcMain.handle("library:saveDocument", (_event, payload) => {
+    const stored = readDocument();
+    const incoming = normalizeLibraryDocument(preserveCollectionPreferences(payload, stored));
+    incoming.games = stripTransientInstallationStates(incoming.games).games;
+    const tombstonedIds = trashRepository.read().entries.map(entry => entry.id);
+    const guarded = mergeIntoRevision(incoming, stored);
+    const merged = mergeLibraryDocumentForSave(guarded, stored, {
+      tombstonedIds,
+      mergePlayState: mergeAuthoritativePlayState
+    });
+    return writeDocument(withArchivedImages(
+      preserveCollectionPreferences(withNextRevision(merged), stored)
+    ));
+  });
+
+ipcMain.handle("library:recentlyRemoved", () => {
+  const result = trashRepository.purgeExpired();
+  return listRecentlyRemoved(result.trash);
 });
 
-ipcMain.handle("library:saveDocument", (_event, payload) => {
-  const incoming = normalizeLibraryDocument(payload);
+ipcMain.handle("library:removeGames", (_event, payload) => {
+  const request = payload && !Array.isArray(payload) ? payload : { ids: payload };
   const stored = readDocument();
-  const mergedGames = mergeAuthoritativePlayState(incoming.games, stored.games);
-  const archivedGames = archiveGameImages(mergedGames, app.getPath("userData"));
-  return writeDocument({ ...incoming, games: archivedGames });
+  const existingTrash = trashRepository.read();
+  const incoming = request.document
+    ? normalizeLibraryDocument(request.document)
+    : stored;
+  const mergedDocument = request.document
+    ? mergeLibraryDocumentForSave(incoming, stored, {
+      tombstonedIds: existingTrash.entries.map(entry => entry.id),
+      mergePlayState: mergeAuthoritativePlayState
+    })
+    : stored;
+  const runningGameIds = [...activePlaySessions.values()].map(session => session.gameId);
+  const result = softDeleteGames(mergedDocument.games, request.ids, {
+    trash: existingTrash,
+    runningGameIds
+  });
+  commitSoftDelete(result, {
+    writeTrash: value => trashRepository.write(value),
+    writeGames: games => writeDocument({ ...mergedDocument, games: archiveGameImages(games, app.getPath("userData")) })
+  });
+  return {
+    games: result.games,
+    removed: result.removed,
+    skipped: result.skipped,
+    missing: result.missing,
+    recentlyRemoved: listRecentlyRemoved(result.trash)
+  };
 });
 
-ipcMain.handle("library:scanLaunchCandidates", async (event, rootPath) => {
+ipcMain.handle("library:restoreGames", (_event, ids) => {
+  const result = restoreGames(readLibrary(), trashRepository.read(), ids);
+  if (result.restored.length) writeLibrary(result.games);
+  trashRepository.write(result.trash);
+  return {
+    games: result.games,
+    restored: result.restored,
+    expired: result.expired,
+    conflicts: result.conflicts,
+    unavailable: result.unavailable,
+    recentlyRemoved: listRecentlyRemoved(result.trash)
+  };
+});
+
+// Plan T13 / ADJ-01..05: the renderer sends a target, the main process computes
+// the difference from the value the user actually sees. Nothing else about the
+// game is written, so sessions, playCount and lastPlayedAt are untouched.
+ipcMain.handle("library:applyPlayTimeAdjustment", (_event, payload) => {
+  const gameId = String(payload?.gameId || "");
+  const stored = readDocument();
+  const games = stored.games;
+  const result = applyPlayTimeAdjustment(games, gameId, payload?.targetSeconds, {
+    nowMs: Date.now(),
+    clear: Boolean(payload?.clear)
+  });
+  if (!result.ok) {
+    const messages = {
+      "not-found": "找不到这个游戏",
+      running: "这个游戏正在运行，请先关闭后再修正时长",
+      "invalid-target": "请输入有效的目标时长",
+      "too-short": "目标时长至少 1 分钟",
+      "out-of-range": "目标时长超出可修正范围"
+    };
+    return { ok: false, reason: result.reason, message: messages[result.reason] || "无法修正时长" };
+  }
+  const nextGames = games.map(game => game.id === gameId ? result.game : game);
+  writeDocument(withArchivedImages(withNextRevision({ ...stored, games: nextGames })));
+  return { ok: true, game: result.game, adjustmentSeconds: result.adjustmentSeconds, cleared: result.cleared };
+});
+
+ipcMain.handle("metadata:enqueue", async (_event, games) => {
+  const items = (Array.isArray(games) ? games : []).map(game => ({ id: game.id, game }));
+  metadataQueue.resume();
+  metadataQueue.enqueue(items);
+  void startMetadataQueue();
+  return metadataQueue.summary();
+});
+ipcMain.handle("metadata:status", () => ({ summary: metadataQueue.summary(), tasks: metadataQueue.read().tasks }));
+ipcMain.handle("metadata:cancel", () => metadataQueue.cancel());
+ipcMain.handle("metadata:retryFailed", () => {
+  const ids = metadataQueue.retryFailed();
+  if (ids.length) void startMetadataQueue();
+  return ids;
+});
+ipcMain.handle("metadata:resolveReview", (_event, gameId, result) => {
+  const resolved = metadataQueue.resolveReview(String(gameId), result);
+  emitMetadataProgress({ ...metadataQueue.summary(), cancelled: metadataQueue.read().cancelled });
+  return resolved;
+});
+
+ipcMain.handle("library:scanLaunchCandidates", async (event, rootPath, options = {}) => {
   const key = event.sender.id;
   const previous = activeLaunchScans.get(key);
   previous?.abort();
   const controller = new AbortController();
   activeLaunchScans.set(key, controller);
+  const boundedNumber = (value, fallback, minimum, maximum) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(minimum, Math.min(maximum, Math.floor(number))) : fallback;
+  };
   try {
     return await scanLaunchCandidatesAsync(rootPath, {
+      maxDepth: boundedNumber(options?.maxDepth, 8, 1, 64),
+      maxFiles: boundedNumber(options?.maxFiles, 6000, 1, 50000),
+      maxGameFolders: boundedNumber(options?.maxGameFolders, 2000, 1, 20000),
+      maxDurationMs: boundedNumber(options?.maxDurationMs, 120000, 1000, 1800000),
       signal: controller.signal,
       onProgress: (progress) => {
         if (!event.sender.isDestroyed()) event.sender.send("library:scanProgress", progress);
       }
     });
+  } catch (error) {
+    if (error?.code === "cancelled") return { cancelled: true };
+    throw error;
   } finally {
     if (activeLaunchScans.get(key) === controller) activeLaunchScans.delete(key);
   }
@@ -2299,10 +2758,11 @@ ipcMain.handle("library:cancelLaunchScan", (event) => {
   return true;
 });
 
-ipcMain.handle("dialog:pickLaunchFile", async () => {
+ipcMain.handle("dialog:pickLaunchFile", async (_event, defaultPath = "") => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: "Select game launch file",
     properties: ["openFile"],
+    ...(typeof defaultPath === "string" && defaultPath.trim() ? { defaultPath } : {}),
     filters: [
       { name: "Launch files", extensions: ["exe", "bat", "cmd", "lnk"] },
       { name: "All files", extensions: ["*"] }
@@ -2313,18 +2773,130 @@ ipcMain.handle("dialog:pickLaunchFile", async () => {
   const filePath = result.filePaths[0];
   const installPath = path.dirname(filePath);
   const metadata = parseFolderMetadata(path.basename(installPath));
+  const icon = await getLaunchIconMetadata(filePath, { app, shell, fsImpl: fs });
   return {
     ...metadata,
     executablePath: filePath,
     installPath,
-    workingDirectory: installPath,
-    title: metadata.title || guessTitleFromPath(filePath)
+    workingDirectory: icon.targetWorkingDirectory || installPath,
+    title: metadata.title || guessTitleFromPath(filePath),
+    launchIconDataUrl: icon.iconDataUrl,
+    launchFileType: icon.fileType === "UNKNOWN" ? undefined : icon.fileType,
+    launchTargetPath: icon.targetPath || undefined,
+    launchTargetArguments: icon.targetArguments || undefined,
+    launchTargetWorkingDirectory: icon.targetWorkingDirectory || undefined
   };
+});
+
+ipcMain.handle("dialog:pickIsoFile", async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: "选择 ISO 镜像",
+    properties: ["openFile"],
+    filters: [{ name: "ISO 镜像", extensions: ["iso"] }, { name: "所有文件", extensions: ["*"] }]
+  });
+  return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+});
+ipcMain.handle("launch:getIconMetadata", async (_event, filePath) => {
+  const result = await getLaunchIconMetadata(filePath, { app, shell, fsImpl: fs });
+  return {
+    fileName: result.fileName,
+    exists: result.exists,
+    fileSize: result.fileSize,
+    modifiedAt: result.modifiedAt,
+    shortcutError: result.shortcutError,
+    iconDataUrl: result.iconDataUrl,
+    iconSource: result.iconSource,
+    iconFallback: result.iconFallback,
+    fileType: result.fileType,
+    targetPath: result.targetPath,
+    targetArguments: result.targetArguments,
+    targetWorkingDirectory: result.targetWorkingDirectory
+  };
+});
+
+ipcMain.handle("iso:mount", async (_event, imagePath, purpose = "unknown") => {
+  return getIsoMountManager().mountIso(imagePath, { purpose });
+});
+ipcMain.handle("iso:release", async (_event, leaseId) => releaseIsoLease(leaseId));
+
+ipcMain.handle("dialog:pickCacheFolder", async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: "选择临时缓存位置",
+    properties: ["openDirectory", "createDirectory"]
+  });
+  return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+});
+ipcMain.handle("cache:getStats", () => ({
+  ...getCacheManager().getStats(),
+  limitBytes: configuredCacheLimitBytes(),
+  protectedStorage: getProtectedStorageStats()
+}));
+ipcMain.handle("cache:setInUse", (_event, input) => ({ count: cacheUsageTracker.update(input) }));
+ipcMain.handle("cache:setLimit", async (_event, input) => {
+  const limitBytes = Number(input);
+  if (!Number.isSafeInteger(limitBytes) || limitBytes < 0) throw new Error("缓存容量上限无效");
+  await cacheMaintenance.clean({
+    limitBytes,
+    saveLimit: value => writeStorageSettings({ ...readStorageSettings(), cacheLimitBytes: value }),
+    cleanToLimit: value => getCacheManager().cleanToLimit(value)
+  });
+  return { ...getCacheManager().getStats(), limitBytes, protectedStorage: getProtectedStorageStats() };
+});
+ipcMain.handle("cache:clean", async (_event, input) => {
+  const limitBytes = Number(input);
+  return cacheMaintenance.clean({
+    limitBytes,
+    saveLimit: value => writeStorageSettings({ ...readStorageSettings(), cacheLimitBytes: value }),
+    cleanToLimit: value => getCacheManager().cleanToLimit(value)
+  });
+});
+ipcMain.handle("cache:migrate", async (_event, targetRoot) => {
+  return cacheMaintenance.runPaused(async () => {
+    let transaction = null;
+    try {
+      const currentRoot = activeCacheRoot();
+      const manager = createCacheManager({ cacheRoot: currentRoot, isFileInUse: filePath => cacheUsageTracker.isInUse(filePath) });
+      const plan = planCacheMigration(currentRoot, String(targetRoot || ""));
+      fs.mkdirSync(plan.targetRoot, { recursive: true });
+      const currentBytes = manager.getStats().totalBytes;
+      const targetVolume = fs.statfsSync(plan.targetRoot);
+      const availableBytes = Number(targetVolume.bavail) * Number(targetVolume.bsize);
+      if (!Number.isFinite(availableBytes) || availableBytes < currentBytes) {
+        throw new Error(`目标位置剩余空间不足：需要至少 ${currentBytes} 字节，当前可用 ${Number.isFinite(availableBytes) ? availableBytes : 0} 字节`);
+      }
+      const probePath = path.join(plan.targetRoot, `.gal-launcher-cache-write-${crypto.randomUUID()}.tmp`);
+      let probeFd;
+      try {
+        probeFd = fs.openSync(probePath, "wx");
+        fs.writeSync(probeFd, "cache migration write check");
+        fs.closeSync(probeFd);
+        probeFd = undefined;
+        fs.unlinkSync(probePath);
+      } finally {
+        if (probeFd !== undefined) { try { fs.closeSync(probeFd); } catch {} }
+        try { fs.unlinkSync(probePath); } catch {}
+      }
+
+      transaction = await manager.prepareMigration(plan.targetRoot);
+      await transaction.commit(async (nextRoot) => {
+        writeStorageSettings({ ...readStorageSettings(), cacheRoot: nextRoot });
+      });
+      const stats = getCacheManager().getStats();
+      const protectedStorage = getProtectedStorageStats();
+      const migration = await transaction.finalize();
+      return { ...stats, protectedStorage, limitBytes: configuredCacheLimitBytes(), migration };
+    } catch (error) {
+      if (transaction) {
+        try { await transaction.rollback(async (previousRoot) => writeStorageSettings({ ...readStorageSettings(), cacheRoot: previousRoot })); } catch {}
+      }
+      throw error;
+    }
+  });
 });
 
 ipcMain.handle("dialog:pickImage", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: "Select image",
+    title: "选择本地图片",
     properties: ["openFile"],
     filters: [
       { name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] },
@@ -2396,11 +2968,42 @@ ipcMain.handle("dialog:pickToolArchive", async (_event, toolId) => {
   return result.filePaths[0];
 });
 
+// Plan T12 / FS-02: the real bounds are captured before entering fullscreen,
+// because once the window is fullscreen they are already gone.
 ipcMain.handle("window:toggleFullscreen", () => {
+  if (mainWindow && !mainWindow.isFullScreen()) {
+    startupFullscreenState = captureRestoreState(mainWindow);
+  }
   return toggleWindowFullscreen(mainWindow);
 });
 
 ipcMain.handle("window:isFullscreen", () => Boolean(mainWindow?.isFullScreen()));
+
+ipcMain.handle("window:startupFullscreen", () => {
+  return startupFullscreenPreference(readLauncherPreferences());
+});
+
+ipcMain.handle("metadata:getProviderSettings", () => {
+  const preferences = readLauncherPreferencesStrict();
+  return {
+    ok: true,
+    configured: Object.prototype.hasOwnProperty.call(preferences, "metadataProviders"),
+    settings: normalizeProviderSettings(preferences.metadataProviders)
+  };
+});
+
+ipcMain.handle("metadata:setProviderSettings", (_event, value) => {
+  const settings = normalizeProviderSettings(value);
+  const next = { ...readLauncherPreferencesStrict(), metadataProviders: settings };
+  if (!writeLauncherPreferences(next)) throw new Error("资料源偏好保存失败");
+  return { ok: true, settings };
+});
+
+ipcMain.handle("window:setStartupFullscreen", (_event, enabled) => {
+  const preferences = readLauncherPreferencesStrict();
+  const saved = writeLauncherPreferences({ ...preferences, startFullscreen: Boolean(enabled) });
+  return { ok: saved, startFullscreen: Boolean(enabled) };
+});
 
 ipcMain.handle("game:saveBackups", (_event, game) => listSaveBackups({
   userDataPath: app.getPath("userData"),
@@ -2437,9 +3040,14 @@ ipcMain.handle("game:rescanMetadata", async (_event, game) => {
 
 ipcMain.handle("game:enrichOnlineMetadata", async (_event, game, options = {}) => {
   if (options.forceTranslation) {
-    const candidates = await searchMetadataCandidates(game, "");
-    const best = candidates[0];
-    return best ? hydrateMetadataCandidate(game, best, { forceTranslation: true }) : { confidence: 0, source: "none" };
+    const settings = readProviderSettings();
+    const source = game.metadataSource;
+    return hydrateMetadataCandidate(game, {
+      source,
+      sourceId: game.metadataSourceId,
+      title: game.originalTitle || game.title,
+      confidence: game.metadataConfidence || 0
+    }, { forceTranslation: true, settings });
   }
   return enrichOnlineMetadata(game);
 });
@@ -2450,7 +3058,7 @@ ipcMain.handle("game:searchMetadataCandidates", async (_event, game, keyword) =>
 
 ipcMain.handle("game:applyMetadataCandidate", async (_event, game, candidate) => hydrateMetadataCandidate(game, candidate));
 
-ipcMain.handle("game:findCoverCandidates", async (_event, game) => findCoverCandidates(game));
+ipcMain.handle("game:findCoverCandidates", async (_event, game, options) => findCoverCandidates(game, readProviderSettings(), { forceRefresh: options?.forceRefresh === true }));
 
 ipcMain.handle("game:lookupBangumiRating", async (_event, game) => lookupBangumiRating(game));
 
@@ -2473,14 +3081,29 @@ ipcMain.handle("library:export", async (_event, games) => {
     defaultPath: `gal-launcher-backup-${new Date().toISOString().slice(0, 10)}.json`,
     filters: [{ name: "JSON", extensions: ["json"] }]
   });
-  if (result.canceled || !result.filePath) return "";
-  const stored = readDocument();
-  const document = Array.isArray(games)
-    ? { ...stored, games }
-    : normalizeLibraryDocument(games || stored);
-  fs.writeFileSync(result.filePath, JSON.stringify(backupPayload(document), null, 2), "utf8");
-  return result.filePath;
-});
+    if (result.canceled || !result.filePath) return "";
+    const stored = readDocument();
+    const document = Array.isArray(games)
+      ? { ...stored, games }
+      : normalizeLibraryDocument(games || stored);
+    // Plan T02 / DATA-10: copy the referenced images next to the backup and
+    // store relative references, so the export survives a move to another
+    // machine. Missing files are reported instead of being silently dropped.
+    const userDataPath = app.getPath("userData");
+    const writer = createPortableWriter({ backupPath: result.filePath, userDataPath });
+    const portable = { ...document, games: writer.rewrite(document.games) };
+    const report = writer.report();
+    fs.writeFileSync(result.filePath, JSON.stringify({
+      ...backupPayload(portable),
+      assets: { directory: path.basename(report.assetDir), copied: report.copied.length, missing: report.missing }
+    }, null, 2), "utf8");
+    if (report.missing.length) {
+      console.warn(`[backup] ${report.missing.length} image(s) could not be copied`, report.missing);
+    }
+    // The report travels back to the UI: a backup that silently lost images is
+    // exactly the failure this feature exists to prevent.
+    return { filePath: result.filePath, copied: report.copied.length, missing: report.missing };
+  });
 
 ipcMain.handle("library:import", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -2489,11 +3112,28 @@ ipcMain.handle("library:import", async () => {
     filters: [{ name: "JSON", extensions: ["json"] }]
   });
   if (result.canceled || result.filePaths.length === 0) return null;
-  const data = JSON.parse(fs.readFileSync(result.filePaths[0], "utf8"));
-  const document = normalizeLibraryDocument(data);
-  if (!document.games.length && !Array.isArray(data) && !Array.isArray(data?.games)) throw new Error("Invalid backup file");
-  return writeDocument(document);
-});
+    const backupPath = result.filePaths[0];
+    const data = JSON.parse(fs.readFileSync(backupPath, "utf8"));
+    if (data?.version > SUPPORTED_VERSION) throw new Error(`备份版本 ${data.version} 高于当前支持的 ${SUPPORTED_VERSION}，已停止恢复。`);
+    const shapeError = validateLibraryShape(data);
+    if (shapeError) throw new Error(`备份结构不正确：${shapeError}`);
+    const document = normalizeLibraryDocument(data);
+    if (!document.games.length && !Array.isArray(data) && !Array.isArray(data?.games)) throw new Error("Invalid backup file");
+    // Resolve the backup's own relative image references back into this
+    // installation's asset directory, and report what could not be found.
+    const reader = createPortableReader({ backupPath, userDataPath: app.getPath("userData") });
+    const restored = normalizeLibraryDocument({ ...document, games: reader.rewrite(document.games) });
+    const importReport = reader.report();
+    if (importReport.missing.length) {
+      console.warn(`[backup] ${importReport.missing.length} image(s) not found in the backup`, importReport.missing);
+    }
+    // A restore is the one case that may replace an unreadable library; the
+    // repository keeps the original as .bak.
+    libraryRepository.restoreFromBackup(restored);
+    const missingPaths = new Set(importReport.missing);
+    const missingGameIds = document.games.filter(game => missingPaths.has(game.coverPath) || missingPaths.has(game.backgroundPath)).map(game => game.id);
+    return { document: restored, restored: importReport.restored.length, missing: importReport.missing, missingGameIds };
+  });
 
 ipcMain.handle("image:readDataUrl", async (_event, imagePath) => {
   if (!imagePath || !fs.existsSync(imagePath)) return "";
@@ -2507,20 +3147,34 @@ ipcMain.handle("image:readDataUrl", async (_event, imagePath) => {
   return `data:${mime};base64,${data}`;
 });
 
-function startPlaySession(game, sessionId, startedAt, trackedPids, startedMs = Date.now(), baselinePids = []) {
-  const monitorRoot = monitorRootForGame(game);
+function sessionObservation(session) {
+  const measured = freezeSessionCompletion({ ...session, completion: null }, { nowMs: Date.now(), nowHrMs: process.hrtime.bigint() });
+  return { gameId: session.gameId, sessionId: session.sessionId, seconds: session.trackPlayTime === false ? 0 : measured.durationSeconds, observedAt: measured.endedAt, state: session.trackPlayTime === false ? 'untracked' : session.state === 'frozen' ? 'frozen' : 'running' };
+}
+function publishSessionObservation(session) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('game:sessionObserved', sessionObservation(session));
+}
+
+function startPlaySession(game, sessionId, startedAt, trackedPids, startedMs = Date.now(), baselinePids = [], monitorRoot = monitorRootForGame(game), options = {}) {
   const pids = Array.isArray(trackedPids) ? trackedPids : (trackedPids ? [trackedPids] : []);
   const session = {
     gameId: game.id,
     sessionId,
     startedAt,
     startedMs,
+    // Monotonic anchor for this process. Wall-clock startedMs stays for display
+    // and for sessions recovered after a restart.
+    startedHrMs: process.hrtime.bigint(),
     monitorRoot,
     trackedPids: pids,
-    baselinePids: (Array.isArray(baselinePids) ? baselinePids : [])
-      .map(Number)
-      .filter((pid) => Number.isFinite(pid) && pid > 0),
+    trackedIdentities: options.trackedIdentities || [],
+    baselinePids: normalizeBaseline(baselinePids)
+      ? { state: "known", pids: [...normalizeBaseline(baselinePids)] }
+      : { state: "unknown", reason: "baseline-unavailable" },
+    accruedSecondsAtStart: Number.isFinite(options.accruedSecondsAtStart) ? Math.max(0, options.accruedSecondsAtStart) : 0,
     childPid: pids[0] ?? null,
+    trackPlayTime: options.trackPlayTime !== false,
+    isoLeaseId: options.isoLeaseId || null,
     emptyChecks: 0,
     monitorTimer: null,
     watchdogTimer: null
@@ -2534,6 +3188,10 @@ function startPlaySession(game, sessionId, startedAt, trackedPids, startedMs = D
     startedAt,
     startedMs,
     baselinePids: session.baselinePids,
+    trackedPids: session.trackedPids,
+    trackedIdentities: session.trackedIdentities,
+    monitorRoot,
+    snapshotSeconds: session.accruedSecondsAtStart,
     hadJournal,
     addJournal: journalAdd,
     writeLibrary,
@@ -2563,29 +3221,41 @@ async function scheduleMonitorCheck(session, delay) {
     const current = activePlaySessions.get(session.sessionId);
     if (!current) return;
 
-    // Localized launch wrappers can exit after spawning the real game engine.
-    // If every tracked PID is gone, rediscover live processes under the game
-    // directory instead of ending the session prematurely.
-    const runningPids = await findRunningSessionPids({
-      trackedPids: current.trackedPids,
-      baselinePids: current.baselinePids,
-      monitorRoot: current.monitorRoot
-    });
+    // Track descendants throughout the session, using creation identities rather
+    // than attributing every newly opened executable in the game directory.
+    const observation = await observeSessionProcesses(current.trackedIdentities);
+    if (observation.state === 'known') current.trackedIdentities = observation.identities;
+    const runningPids = observation.state === 'known' ? observation.pids : null;
     if (runningPids === null) {
+      // The process table could not be read. Keep watching, but stop billing
+      // time we have no evidence for (plan T04 / PROC-10).
+      const wasFrozen = current.state === 'frozen';
+      applyUnknownFreeze(current, { nowMs: current.lastObservedAtMs ?? current.startedMs, nowHrMs: current.lastObservedHrMs ?? current.startedHrMs });
+      if (!wasFrozen) publishSessionObservation(current);
       scheduleMonitorCheck(current, 4000);
       return;
     }
     const anyAlive = runningPids.length > 0;
 
     if (anyAlive) {
+      delete current.exitCandidate;
+      resumeFromFreeze(current);
       current.trackedPids = runningPids;
       current.childPid = runningPids[0] ?? null;
       current.emptyChecks = 0;
+      const measured = freezeSessionCompletion({ ...current, completion: null }, { nowMs: Date.now(), nowHrMs: process.hrtime.bigint() });
+      current.lastObservedSeconds = measured.durationSeconds;
+      current.lastObservedAtMs = Date.now();
+      current.lastObservedHrMs = process.hrtime.bigint();
+      publishSessionObservation(current);
+      try { journalSnapshot(current.sessionId, measured.durationSeconds, { snapshotAt: measured.endedAt, snapshotClock: "monotonic-v1", trackedPids: current.trackedPids, trackedIdentities: current.trackedIdentities }); }
+      catch (error) { console.error("[play-session] snapshot failed", error); }
       scheduleMonitorCheck(current, 4000);
       return;
     }
 
     current.emptyChecks = (current.emptyChecks || 0) + 1;
+    if (!current.exitCandidate) current.exitCandidate = { nowMs: Date.now(), nowHrMs: process.hrtime.bigint() };
     if (current.emptyChecks >= 2) {
       finishPlaySession(current.sessionId);
     } else {
@@ -2597,11 +3267,19 @@ async function scheduleMonitorCheck(session, delay) {
 function finishPlaySession(sessionId) {
   const current = activePlaySessions.get(sessionId);
   if (!current) return;
-  const { endedAt, durationSeconds } = freezeSessionCompletion(current);
+  // Idempotent: a failed persist below reschedules this call, and the frozen
+  // completion must not keep growing on each retry.
+const { endedAt, durationSeconds } = freezeSessionCompletion(current, {
+  nowMs: current.exitCandidate?.nowMs ?? Date.now(),
+  nowHrMs: current.exitCandidate?.nowHrMs ?? process.hrtime.bigint()
+});
 
-  const games = readLibrary();
-  const game = games.find((g) => g.id === current.gameId);
-  if (game) {
+  let games;
+  let game;
+  try {
+  games = readLibrary();
+  game = games.find((g) => g.id === current.gameId);
+  if (game && current.trackPlayTime !== false) {
     const sessions = Array.isArray(game.sessions) ? game.sessions : [];
     sessions.push({
       sessionId: current.sessionId,
@@ -2613,8 +3291,9 @@ function finishPlaySession(sessionId) {
     game.totalPlaySeconds = (game.totalPlaySeconds ?? 0) + durationSeconds;
     clearSessionIfCurrent(game, current.sessionId);
     game.lastPlayedAt = endedAt;
+  } else if (game) {
+    clearSessionIfCurrent(game, current.sessionId);
   }
-  try {
     persistCompletedSession({
       games,
       sessionId,
@@ -2623,6 +3302,10 @@ function finishPlaySession(sessionId) {
     });
   } catch (error) {
     console.error("[play-session] failed to persist completed session", error);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("game:sessionSaveFailed", {
+      gameId: current.gameId, sessionId: current.sessionId, durationSeconds,
+      error: error instanceof Error ? error.message : String(error)
+    });
     scheduleMonitorCheck(current, 4000);
     return;
   }
@@ -2630,6 +3313,7 @@ function finishPlaySession(sessionId) {
   activePlaySessions.delete(sessionId);
   if (current.monitorTimer) clearTimeout(current.monitorTimer);
   if (current.watchdogTimer) clearInterval(current.watchdogTimer);
+  if (current.isoLeaseId) void releaseIsoLease(current.isoLeaseId, { notify: true }).catch(() => {});
 
   const payload = {
     gameId: current.gameId,
@@ -2678,8 +3362,55 @@ function launchGameWithWarmMagpie(game, settings, presetResult) {
   });
 }
 
+function inspectMagpieBeforeAdminLaunch(settings) {
+  const validation = validateMagpiePath(settings?.magpiePath);
+  if (!validation.ok) return Promise.resolve({ state: "unknown", activeScaling: false, reason: validation.message });
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, "invoke-magpie.ps1")
+    : path.join(__dirname, "integrations", "invoke-magpie.ps1");
+  return new Promise((resolve) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath,
+      "-MagpiePath", validation.path, "-InspectOnly"],
+    { windowsHide: true, timeout: 15000, encoding: "utf8", maxBuffer: 1024 * 1024 }, (error, stdout = "") => {
+      try {
+        const result = JSON.parse(stdout.trim());
+        if (result && typeof result.state === "string") resolve(result);
+        else resolve({ state: "unknown", activeScaling: false, reason: "无法确认 Magpie 当前状态" });
+      } catch {
+        resolve({ state: "unknown", activeScaling: false, reason: error?.message || "无法读取 Magpie 当前状态" });
+      }
+    });
+  });
+}
+
+function launchAdminGameWithMagpie(plan, settings, { restartIncompatibleMagpie = false } = {}) {
+  const helperPath = app.isPackaged
+    ? path.join(process.resourcesPath, "admin-magpie-launch.ps1")
+    : path.join(__dirname, "integrations", "admin-magpie-launch.ps1");
+  const resultFile = path.join(app.getPath("temp"), `gal-launcher-admin-magpie-${crypto.randomUUID()}.json`);
+  const request = Buffer.from(JSON.stringify({
+    launchPlan: plan,
+    magpiePath: settings?.magpiePath || "",
+    restartIncompatibleMagpie
+  }), "utf8").toString("base64");
+  return new Promise((resolve, reject) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helperPath,
+      "-RequestBase64", request, "-ResultFile", resultFile],
+    { windowsHide: true, timeout: 110000, encoding: "utf8", maxBuffer: 1024 * 1024 }, (error, stdout = "") => {
+      try {
+        const result = JSON.parse(stdout.trim());
+        resolve(result);
+      } catch (parseError) {
+        reject(error || new Error(`无法读取管理员启动结果：${parseError.message}`));
+      } finally {
+        try { fs.rmSync(resultFile, { force: true }); } catch { /* only this invocation's result file */ }
+      }
+    });
+  });
+}
+
 async function readGameWindowState(pid) {
-  const script = "$p=Get-Process -Id " + Number(pid) + " -ErrorAction SilentlyContinue; if(-not $p){exit 2}; $h=$p.MainWindowHandle; if($h -eq 0){@{hasWindow=$false}|ConvertTo-Json -Compress; exit}; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class W { [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, out R r); [DllImport(\"user32.dll\")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i); [StructLayout(LayoutKind.Sequential)] public struct R { public int L; public int T; public int R; public int B; } }'; $r=New-Object W+R; [W]::GetWindowRect($h,[ref]$r)|Out-Null; $s=[W]::GetWindowLongPtr($h,-16).ToInt64(); Add-Type -AssemblyName System.Windows.Forms; $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; @{hasWindow=$true; windowed=(!(($r.R-$r.L) -ge $screen.Width -and ($r.B-$r.T) -ge $screen.Height -and (($s -band 0x80000000) -ne 0)))}|ConvertTo-Json -Compress";
+  const script = "$p=Get-Process -Id " + Number(pid) + " -ErrorAction SilentlyContinue; if(-not $p){exit 2}; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class W { public delegate bool EnumWindowsProc(IntPtr h, IntPtr l); [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left; public int Top; public int Right; public int Bottom; } [DllImport(\"user32.dll\")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr param); [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(IntPtr h, out Rect rect); [DllImport(\"user32.dll\")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i); [DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr h); [DllImport(\"user32.dll\")] static extern bool IsIconic(IntPtr h); [DllImport(\"user32.dll\")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid); public static IntPtr FindLargestVisibleWindow(uint targetPid) { IntPtr best=IntPtr.Zero; long bestArea=0; EnumWindows((h,l) => { uint owner; GetWindowThreadProcessId(h,out owner); if(owner!=targetPid || !IsWindowVisible(h) || IsIconic(h)) return true; Rect rect; if(!GetWindowRect(h,out rect)) return true; long width=Math.Max(0,rect.Right-rect.Left), height=Math.Max(0,rect.Bottom-rect.Top), area=width*height; if(area>bestArea) { bestArea=area; best=h; } return true; },IntPtr.Zero); return best; } }'; $h=[W]::FindLargestVisibleWindow([uint32]$p.Id); if($h -eq [IntPtr]::Zero){@{hasWindow=$false}|ConvertTo-Json -Compress; exit}; $rect=New-Object W+Rect; [W]::GetWindowRect($h,[ref]$rect)|Out-Null; $s=[W]::GetWindowLongPtr($h,-16).ToInt64(); Add-Type -AssemblyName System.Windows.Forms; $screen=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; @{hasWindow=$true; windowed=(!(($rect.Right-$rect.Left) -ge $screen.Width -and ($rect.Bottom-$rect.Top) -ge $screen.Height -and (($s -band 0x80000000) -ne 0)))}|ConvertTo-Json -Compress";
   try { return JSON.parse(await runPowerShell(script)); } catch { return { hasWindow: false }; }
 }
 
@@ -2722,41 +3453,169 @@ async function waitForGameWindowInTree(rootPid, timeoutMs = 15000) {
   return { hasWindow: false };
 }
 
-ipcMain.handle("game:launch", async (_event, game, integrationSettings = {}) => {
-  const target = inspectLaunchTarget(game);
-  if (!target.available) return { launched: false, reason: target.reason };
-  const magpieEnabled = isGameEnhancementEnabled(game, "magpie");
-  const magpieSettings = { ...integrationSettings, magpieEnabled, magpiePresetId: game?.magpiePresetId || "balanced" };
+function isoLaunchFailure(error) {
+  return {
+    launched: false,
+    reason: error?.code === "missing_iso_entry" ? "missing-iso-entry"
+      : error?.code === "not_found" ? "missing-iso" : "iso-mount-failed",
+    details: error?.message || "系统未能挂载 ISO 镜像"
+  };
+}
 
-  if (!reserveGameLaunch(activePlaySessions.values(), pendingGameLaunches, game.id)) {
+async function resolveIsoLaunchGame(game) {
+  if (!game?.isoPath) return { game, leaseId: null };
+  const mount = await getIsoMountManager().mountIso(game.isoPath, { purpose: game.isoPurpose || "game" });
+  const relative = String(game.isoInternalPath || "").replace(/^[/\\]+/, "").replace(/\//g, "\\");
+  const preferred = resolveIsoVolume({
+    volumes: mount.volumes,
+    relativePath: relative,
+    volumeIndex: game.isoVolumeIndex,
+    volumeLabel: game.isoVolumeLabel,
+    volumeFileSystem: game.isoVolumeFileSystem,
+    entries: mount.entries,
+    fileExists: filePath => fs.existsSync(filePath)
+  });
+  if (!preferred?.rootPath || !game.isoInternalPath) {
+    await releaseIsoLease(mount.leaseId).catch(() => {});
+    throw Object.assign(new Error("ISO 已挂载，但没有找到可用卷或内部启动路径"), { code: "missing_iso_entry" });
+  }
+  return {
+    game: {
+      ...game,
+      executablePath: path.win32.join(preferred.rootPath, relative),
+      installPath: preferred.rootPath,
+      workingDirectory: path.win32.dirname(path.win32.join(preferred.rootPath, relative))
+    },
+    leaseId: mount.leaseId
+  };
+}
+
+ipcMain.handle("game:launch", async (_event, game, integrationSettings = {}) => {
+  let resolved;
+  try { resolved = await resolveIsoLaunchGame(game); }
+  catch (error) {
+    if (!game?.isoPath) throw error;
+    return isoLaunchFailure(error);
+  }
+  const launchGame = resolved.game;
+  const target = inspectLaunchTarget(launchGame);
+  if (!target.available) {
+    if (resolved.leaseId) await releaseIsoLease(resolved.leaseId).catch(() => {});
+    if (game?.isoPath) return { launched: false, reason: target.reason === "location-unavailable" ? "missing-iso" : "missing-iso-entry" };
+    return { launched: false, reason: target.reason };
+  }
+  const magpieEnabled = isGameEnhancementEnabled(launchGame, "magpie");
+  const magpieSettings = { ...integrationSettings, magpieEnabled, magpiePresetId: launchGame?.magpiePresetId || "balanced" };
+
+  if (!reserveGameLaunch(activePlaySessions.values(), pendingGameLaunches, launchGame.id)) {
+    if (resolved.leaseId) await releaseIsoLease(resolved.leaseId).catch(() => {});
     throw new Error("该游戏已在记录游玩时长，请勿重复启动");
   }
 
+  let sessionStarted = false;
+  let launchMayBeRunning = false;
+  function beginLaunchAttempt() {
+    if (quitCleanupStarted) return false;
+    launchMayBeRunning = true;
+    if (resolved.leaseId) uncertainIsoLeases.add(resolved.leaseId);
+    return true;
+  }
   try {
-    const configuredLocalePath = game?.localeEmulator?.executablePath || integrationSettings.localeEmulatorPath;
-    const localeGame = game?.localeEmulator?.enabled && configuredLocalePath
-      ? { ...game, localeEmulator: { ...game.localeEmulator, executablePath: configuredLocalePath } }
-      : game;
-    const localePlan = prepareLocaleEmulator(localeGame);
-    const baselinePids = await captureProcessBaseline(monitorRootForGame(game));
-    const startedAt = new Date().toISOString();
-    const sessionId = crypto.randomUUID();
-    const ext = path.extname(game.executablePath).toLowerCase();
+    // Validate the advertised file formats before invoking any shell association.
+    buildLaunchPlan(launchGame);
+    const ext = path.extname(launchGame.executablePath).toLowerCase();
+    let launchPlanGame = launchGame;
+    let monitorGame = launchGame;
     if (ext === ".lnk") {
-      if (magpieEnabled) throw new Error("Magpie 联动无法验证快捷方式目标窗口，请直接选择游戏 exe");
-      await shell.openPath(game.executablePath);
-      startPlaySession(game, sessionId, startedAt, null, Date.now(), baselinePids);
-      return { launched: true, sessionId, startedAt };
+      const shortcut = shell.readShortcutLink(launchGame.executablePath);
+      if (!shortcut.target || !fs.existsSync(shortcut.target)) {
+        return { launched: false, reason: "missing-executable" };
+      }
+      const resolvedShortcut = resolveShortcutLaunch(launchGame, shortcut);
+      launchPlanGame = resolvedShortcut.launchGame;
+      monitorGame = resolvedShortcut.monitorGame;
     }
+    const monitorRoot = monitorRootForGame(monitorGame);
+    const configuredLocalePath = launchPlanGame?.localeEmulator?.executablePath || integrationSettings.localeEmulatorPath;
+    const localeGame = launchPlanGame?.localeEmulator?.enabled && configuredLocalePath
+      ? { ...launchPlanGame, localeEmulator: { ...launchPlanGame.localeEmulator, executablePath: configuredLocalePath } }
+      : launchPlanGame;
+    let localePlan;
+    try { localePlan = prepareLocaleEmulator(localeGame); }
+    catch (error) {
+      return { launched: false, reason: "locale-launch-unavailable", details: error.message,
+        recovery: ["missing-tool-path", "invalid-tool-path", "tool-not-found", "missing-tool-dependency"].includes(error.code)
+          ? "select-locale-tool"
+          : ["unsupported-target-type", "unsupported-architecture"].includes(error.code)
+            ? "launch-without-locale" : "select-launch-file" };
+    }
+    const plan = buildLaunchPlan(launchPlanGame, localePlan);
+    const directoryFailure = inspectWorkingDirectory(plan);
+    if (directoryFailure) return directoryFailure;
+    const baselinePids = await captureProcessBaseline(monitorRoot);
+    // Plan T04 / TIME-01: the clock starts when the game is actually launched,
+    // not before the UAC prompt or the Magpie conflict choice, so waiting for a
+    // user to approve elevation is never billed as play time.
+    const sessionId = crypto.randomUUID();
 
     let integrationWarning = "";
-    let child = null;
     let childPid = null;
+    let launchResult;
+    const launchAttemptAt = new Date().toISOString();
     let warmMagpieLaunch = false;
-    if (magpieEnabled && !localePlan && ext !== ".bat" && ext !== ".cmd") {
+    let fusedAdminMagpie = false;
+    let skipMagpieForThisLaunch = false;
+    if (launchGame.runAsAdministrator === true && shouldTriggerMagpieAfterLaunch(launchGame, false)) {
+      const probe = await inspectMagpieBeforeAdminLaunch(magpieSettings);
+      let choice = "integrated";
+      if (needsAdminMagpieChoice(probe)) {
+        const conflict = buildAdminMagpieConflictDialog(probe);
+        const options = {
+          type: "warning",
+          title: "管理员启动与超分联动",
+          message: conflict.message,
+          buttons: conflict.buttons,
+          cancelId: conflict.cancelId,
+          defaultId: conflict.defaultId,
+          noLink: true
+        };
+        const response = mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showMessageBox(mainWindow, options)
+          : await dialog.showMessageBox(options);
+        choice = resolveAdminMagpieChoice(probe, response.response);
+      }
+
+        if (choice === "cancel") return { launched: false, reason: "cancelled" };
+      if (choice === "skip") {
+        skipMagpieForThisLaunch = true;
+        if (!beginLaunchAttempt()) return { launched: false, reason: "cancelled" };
+        launchResult = await launchWindowsGame(plan, {
+          helperPath: app.isPackaged ? path.join(process.resourcesPath, "launch-game.ps1") : undefined,
+        });
+        childPid = launchResult.processId;
+      } else {
+        const magpieValidation = validateMagpiePath(magpieSettings.magpiePath);
+        if (!magpieValidation.ok) throw new Error(magpieValidation.message);
+        const presetResult = applyMagpiePreset(magpieSettings.magpiePath, magpieSettings.magpiePresetId);
+        const restartMagpie = choice === "restart"
+          || (presetResult.changed && probe.state === "compatible" && probe.activeScaling !== true);
+        if (!beginLaunchAttempt()) return { launched: false, reason: "cancelled" };
+        const result = await launchAdminGameWithMagpie(plan, magpieSettings, { restartIncompatibleMagpie: restartMagpie });
+        if (!result?.ok && result?.nativeCode === 1223) { launchMayBeRunning = false; return { launched: false, reason: "uac-cancelled" }; }
+        if (!result?.ok) throw new Error(`游戏启动失败：${result?.error || "管理员启动辅助流程失败"}`);
+        if (!Number.isInteger(result.processId) || result.processId <= 0) {
+          throw new Error("管理员启动辅助流程没有确认游戏进程，未开始记录游玩时长");
+        }
+        fusedAdminMagpie = true;
+        childPid = result.processId;
+        launchResult = { processId: result.rootProcessId > 0 ? result.rootProcessId : result.processId, exited: false };
+        if (!result.scaled) integrationWarning = `游戏已启动，但超分联动失败：${result.error || "Magpie 未确认缩放画面"}`;
+      }
+    } else if (shouldUseWarmMagpieLaunch(launchGame, localePlan)) {
       try {
         const presetResult = applyMagpiePreset(magpieSettings.magpiePath, magpieSettings.magpiePresetId);
-        const result = await launchGameWithWarmMagpie(game, magpieSettings, presetResult);
+      if (!beginLaunchAttempt()) return { launched: false, reason: "cancelled" };
+      const result = await launchGameWithWarmMagpie(launchGame, magpieSettings, presetResult);
         childPid = result.processId;
         warmMagpieLaunch = true;
       } catch (error) {
@@ -2768,24 +3627,27 @@ ipcMain.handle("game:launch", async (_event, game, integrationSettings = {}) => 
           throw new Error(`游戏未启动：超分预热失败：${error instanceof Error ? error.message : "窗口未能识别"}`);
         }
       }
+      launchResult = { processId: childPid, exited: false };
     } else {
-      child = localePlan ? launchLocaleEmulator(localePlan) : spawn(game.executablePath, [], {
-        cwd: game.workingDirectory || path.dirname(game.executablePath),
-        detached: true,
-        shell: ext === ".bat" || ext === ".cmd",
-        stdio: "ignore",
-        windowsHide: false
+      if (!beginLaunchAttempt()) return { launched: false, reason: "cancelled" };
+      launchResult = await launchWindowsGame(plan, {
+        helperPath: app.isPackaged ? path.join(process.resourcesPath, "launch-game.ps1") : undefined,
       });
-      await new Promise((resolve, reject) => {
-        child.once("spawn", resolve);
-        child.once("error", reject);
-      });
-      childPid = child.pid;
+      childPid = launchResult.processId;
     }
 
-    startPlaySession(game, sessionId, startedAt, [childPid], Date.now(), baselinePids);
+    // Captured after the launch attempt and after confirmation, so UAC prompts,
+    // conflict dialogs and process probing are not billed as play time.
+    const { pids: trackedPids, identities: trackedIdentities } = await confirmLaunchObservation(launchResult, { monitorRoot, baselinePids, notBefore: launchAttemptAt });
+    const startedAt = new Date().toISOString();
+    const startedMs = Date.now();
+    const trackPlayTime = launchGame.isoPurpose !== "installer" && launchGame.isoPurpose !== "data-disc" && launchGame.isoPurpose !== "emulator";
+    startPlaySession(launchGame, sessionId, startedAt, trackedPids, startedMs, baselinePids, monitorRoot, { trackPlayTime, isoLeaseId: resolved.leaseId, trackedIdentities });
+    sessionStarted = true;
+    if (resolved.leaseId) uncertainIsoLeases.delete(resolved.leaseId);
+    childPid = trackedPids[0];
 
-    if (magpieEnabled && !warmMagpieLaunch) {
+    if (!fusedAdminMagpie && !skipMagpieForThisLaunch && shouldTriggerMagpieAfterLaunch(launchGame, warmMagpieLaunch)) {
       try {
         const presetResult = applyMagpiePreset(magpieSettings.magpiePath, magpieSettings.magpiePresetId);
         await prepareMagpieScaling(childPid, magpieSettings, {
@@ -2811,36 +3673,29 @@ ipcMain.handle("game:launch", async (_event, game, integrationSettings = {}) => 
       }
     }
 
-    // Capture child process tree PIDs after a short delay to let the tree form
-    setTimeout(async () => {
-      const s = activePlaySessions.get(sessionId);
-      if (!s) return;
-      try {
-        const childPids = await getChildPids(childPid);
-        if (childPids.length > 0) {
-          s.trackedPids = [childPid, ...childPids];
-          s.childPid = childPid;
-        }
-      } catch {
-        // Silent — keep the original single PID tracking
-      }
-    }, 2000);
-
-    if (child) {
-      child.once("exit", () => {
-        const s = activePlaySessions.get(sessionId);
-        if (s) scheduleMonitorCheck(s, 500);
-      });
-      child.once("error", () => {
-        const s = activePlaySessions.get(sessionId);
-        if (s) scheduleMonitorCheck(s, 500);
-      });
-      child.unref();
+    return { launched: true, sessionId, startedAt, tracked: trackPlayTime, integrationWarning: integrationWarning || undefined };
+  } catch (error) {
+    if (error?.code === 1223) { launchMayBeRunning = false; return { launched: false, reason: "uac-cancelled" }; }
+    if (launchMayBeRunning && resolved.leaseId) {
+      uncertainIsoLeases.add(resolved.leaseId);
+      return { launched: false, reason: "iso-launch-unconfirmed", details: error.message, isoDrivePath: launchGame.installPath };
     }
-    return { launched: true, sessionId, startedAt, integrationWarning: integrationWarning || undefined };
+    throw error;
   } finally {
-    releaseGameLaunch(pendingGameLaunches, game.id);
+    releaseGameLaunch(pendingGameLaunches, launchGame.id);
+    if (!sessionStarted && resolved.leaseId && !launchMayBeRunning) {
+      uncertainIsoLeases.delete(resolved.leaseId);
+      await releaseIsoLease(resolved.leaseId).catch(() => {});
+    }
   }
+});
+
+ipcMain.handle("game:retrySessionSave", (_event, sessionId) => {
+  const current = activePlaySessions.get(sessionId);
+  if (!current) return { ok: true };
+  if (!current.completion) return { ok: false };
+  finishPlaySession(sessionId);
+  return { ok: !activePlaySessions.has(sessionId) };
 });
 
 ipcMain.on("perf:first-paint-ack", () => markPerf("first-paint-ack"));
@@ -2866,22 +3721,35 @@ app.whenReady().then(async () => {
     return net.fetch(pathToFileURL(filePath).toString());
   });
   createWindow();
+  // Resume any interrupted metadata work after the renderer is available so
+  // progress can be shown immediately; the queue is durable on disk.
+  void startMetadataQueue();
 });
 
-app.on("before-quit", () => {
+let quitCleanupStarted = false;
+app.on("before-quit", (event) => {
+  if (quitCleanupStarted) return;
+  event.preventDefault();
+  quitCleanupStarted = true;
   // Snapshot all active sessions so crash recovery uses exact elapsed time,
   // not wall-clock difference (critical for system shutdown without closing app)
   for (const [sid, s] of activePlaySessions) {
-    const elapsed = Math.round((Date.now() - s.startedMs) / 1000);
-    journalSnapshot(sid, Math.max(0, elapsed));
+    try { journalSnapshot(sid, s.lastObservedSeconds ?? s.accruedSecondsAtStart ?? 0, { snapshotClock: "monotonic-v1" }); }
+    catch (error) { console.error("[play-session] quit snapshot failed", error); }
   }
+  const sessionLeases = [...activePlaySessions.values()].map(session => session.isoLeaseId).filter(Boolean);
+  const managerLeases = isoMountManager?.leaseIds?.() || [];
+  const retryLeases = isoReleaseRetryManager?.pendingLeaseIds?.() || [];
+  void releaseIsoLeasesBeforeQuit([...sessionLeases, ...managerLeases, ...retryLeases], {
+    releaseImpl: leaseId => isoReleaseBlockReason(leaseId, activePlaySessions.values(), uncertainIsoLeases)
+      ? Promise.resolve(false) : getIsoMountManager().release(leaseId)
+  }).finally(() => {
+    isoReleaseRetryManager?.dispose?.();
+    app.quit();
+  });
 });
 
 app.on("window-all-closed", () => {
-  // Clear cover candidate search cache on exit (not downloaded images — those may be in use)
-  try {
-    fs.rmSync(path.join(app.getPath("userData"), "library", "cover-candidate-cache"), { recursive: true, force: true });
-  } catch {}
   if (process.platform !== "darwin") app.quit();
 });
 

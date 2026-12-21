@@ -3,7 +3,8 @@
  [int]$GameProcessId=0,
  [string]$GamePath="",
  [string]$GameWorkingDirectory="",
- [switch]$RestartForPreset
+ [switch]$RestartForPreset,
+ [switch]$InspectOnly
 )
 $OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,12 @@ using System.Runtime.InteropServices;
 public static class MagpieBridge {
  public delegate bool EnumWindowsProc(IntPtr h,IntPtr l);
  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+ [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+ [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+ [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int infoClass,IntPtr info,int length,out int needed);
+ [DllImport("advapi32.dll", SetLastError=true)] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+ [DllImport("advapi32.dll", SetLastError=true)] static extern IntPtr GetSidSubAuthority(IntPtr sid,uint index);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback,IntPtr param);
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Rect rect);
  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -21,6 +28,31 @@ public static class MagpieBridge {
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+ public static int GetIntegrityLevel(int processId) {
+  IntPtr process=OpenProcess(0x1000,false,processId);
+  if(process==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+  IntPtr token=IntPtr.Zero, buffer=IntPtr.Zero;
+  try {
+   if(!OpenProcessToken(process,0x0008,out token)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   int needed=0;
+   GetTokenInformation(token,25,IntPtr.Zero,0,out needed);
+   if(needed<=0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   buffer=Marshal.AllocHGlobal(needed);
+   if(!GetTokenInformation(token,25,buffer,needed,out needed)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   IntPtr sid=Marshal.ReadIntPtr(buffer);
+   IntPtr count=GetSidSubAuthorityCount(sid);
+   if(count==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   byte countValue=Marshal.ReadByte(count);
+   if(countValue==0) throw new InvalidOperationException("Process integrity SID has no sub-authorities");
+   IntPtr rid=GetSidSubAuthority(sid,(uint)(countValue-1));
+   if(rid==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+   return Marshal.ReadInt32(rid);
+  } finally {
+   if(buffer!=IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+   if(token!=IntPtr.Zero) CloseHandle(token);
+   CloseHandle(process);
+  }
+ }
  public static IntPtr FindLargestVisibleWindow(uint targetPid) {
   IntPtr best=IntPtr.Zero; long bestArea=0;
   EnumWindows((h,l) => {
@@ -51,6 +83,19 @@ function Owner([IntPtr]$handle) { [uint32]$ownerId=0; [void][MagpieBridge]::GetW
 function ScalingWindow {
  return [MagpieBridge]::FindWindowEx([IntPtr]::Zero,[IntPtr]::Zero,'Window_Magpie_967EB565-6F73-4E94-AE53-00CC42592A22',$null)
 }
+function AssertIntegrityCompatible([int]$gameProcessId,[int]$magpieProcessId) {
+ $gameIntegrity=[MagpieBridge]::GetIntegrityLevel($gameProcessId)
+ $controllerIntegrity=[MagpieBridge]::GetIntegrityLevel($PID)
+ $magpieIntegrity=if($magpieProcessId -gt 0){[MagpieBridge]::GetIntegrityLevel($magpieProcessId)}else{$controllerIntegrity}
+ if($gameIntegrity -gt $magpieIntegrity) {
+  $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($expected).FileVersion
+  $versionText=if($version){"Magpie $version"}else{'Magpie'}
+  throw "$versionText 权限低于管理员游戏；当前版本不支持缩放更高权限的窗口，请让 Magpie 与游戏以管理员身份运行"
+ }
+ if($magpieIntegrity -gt $controllerIntegrity) {
+  throw '启动器联动进程权限低于 Magpie，无法发送缩放指令；请让两者以相同权限运行'
+ }
+}
 function GameWindow([int]$processId,[int]$timeoutSeconds=10) {
  $deadline=[DateTime]::UtcNow.AddSeconds($timeoutSeconds)
  do {
@@ -66,7 +111,7 @@ function SendScale([IntPtr]$hotkey,[IntPtr]$source) {
  [void]$shell.AppActivate($GameProcessId)
  [MagpieBridge]::Activate($source)
  Start-Sleep -Milliseconds 200
- if ([MagpieBridge]::GetForegroundWindow() -ne $source) { throw '无法激活游戏窗口，请检查游戏和启动器的权限是否一致' }
+ if ([MagpieBridge]::GetForegroundWindow() -ne $source) { throw 'Windows 拒绝将游戏窗口切到前台；为避免把 Magpie 热键发给其他窗口，本次没有触发超分' }
  # Magpie 0.12.1 ShortcutService: WM_HOTKEY, ShortcutAction.Scale = 0.
  $messageResult=[IntPtr]::Zero
  if ([MagpieBridge]::SendMessageTimeout($hotkey,0x312,[IntPtr]::Zero,[IntPtr]::Zero,2,3000,[ref]$messageResult) -eq [IntPtr]::Zero) { throw '无法向 Magpie 发送缩放消息，请检查权限是否一致' }
@@ -90,14 +135,44 @@ try {
  $expected = [IO.Path]::GetFullPath($MagpiePath)
  $running = @(Get-Process -Name Magpie -ErrorAction SilentlyContinue)
  $matching = @($running | Where-Object { $_.Path -and [string]::Equals($_.Path,$expected,[StringComparison]::OrdinalIgnoreCase) })
+ $activeScalingWindow=ScalingWindow
+ $activeScaling=($activeScalingWindow -ne [IntPtr]::Zero)
+ if ($InspectOnly) {
+  $controllerIntegrity=[MagpieBridge]::GetIntegrityLevel($PID)
+  $magpieIntegrity=if($matching.Count){[MagpieBridge]::GetIntegrityLevel($matching[0].Id)}else{$null}
+  $state='none'
+  $reason='Magpie 未运行，将在管理员辅助流程中启动'
+  if($running.Count -and !$matching.Count) {
+   $state='incompatible'
+   $reason='另一份 Magpie 正在运行，或无法确认现有实例的路径'
+  } elseif($matching.Count -and $magpieIntegrity -lt 0x3000) {
+   $state='incompatible'
+   $reason='Magpie 当前权限低于管理员游戏'
+  } elseif($matching.Count) {
+   $state='compatible'
+   $reason='已运行的 Magpie 具有足够权限，可以复用'
+  }
+  if($activeScaling) { $reason += '；Magpie 正在缩放其他窗口' }
+  @{ok=$true;state=$state;activeScaling=$activeScaling;magpieProcessId=$(if($matching.Count){$matching[0].Id}else{$null});magpieIntegrity=$magpieIntegrity;controllerIntegrity=$controllerIntegrity;reason=$reason}|ConvertTo-Json -Compress; exit 0
+ }
  if (!$matching.Count -and @($running | Where-Object { !$_.Path }).Count) {
   throw '已有管理员权限的 Magpie 正在运行，启动器无法确认其路径。请先退出该 Magpie，再从 Gal Launcher 启动游戏；无需修改系统兼容性设置'
  }
  if (!$matching.Count -and $running.Count) { throw '另一份 Magpie 正在运行，请退出它或在启动器中选择该 Magpie.exe' }
+ if ($GameProcessId -gt 0) {
+  $integrityMagpieId=if($matching.Count -and !$RestartForPreset){$matching[0].Id}else{0}
+  AssertIntegrityCompatible $GameProcessId $integrityMagpieId
+ }
  if ($RestartForPreset -and $matching.Count) {
   if ((ScalingWindow) -ne [IntPtr]::Zero) { throw 'Magpie 正在缩放其他窗口，无法切换超分方案' }
-  $matching | Stop-Process -Force
-  $matching | Wait-Process -Timeout 8 -ErrorAction SilentlyContinue
+  foreach($process in $matching) {
+   if(!$process.CloseMainWindow()) { throw 'Magpie 没有可正常关闭的主窗口；为保护其他窗口，本次不会强制关闭 Magpie' }
+   try { $process | Wait-Process -Timeout 8 -ErrorAction Stop }
+   catch { throw 'Magpie 未能正常退出；为保护其他窗口，本次不会强制关闭 Magpie' }
+  }
+  if (@(Get-Process -Name Magpie -ErrorAction SilentlyContinue | Where-Object { $_.Path -and [string]::Equals($_.Path,$expected,[StringComparison]::OrdinalIgnoreCase) }).Count) {
+   throw 'Magpie 未能正常退出；为保护其他窗口，本次不会强制关闭 Magpie'
+  }
   $matching = @()
  }
  if (!$matching.Count) {
@@ -133,6 +208,7 @@ try {
   $GameProcessId=(Start-Process @gameStartArgs).Id
  }
  if ($GameProcessId -le 0) { throw '缺少游戏进程或启动文件' }
+ AssertIntegrityCompatible $GameProcessId $magpieProcessId
  # Some games replace a splash/boot window with the real render window. If the
  # first source disappears before Magpie creates its output, refresh the HWND
  # and retry once instead of treating the transient window as the game.
@@ -163,4 +239,8 @@ try {
   Start-Sleep -Milliseconds 500
  }
  throw 'Magpie 未能建立游戏缩放画面，请检查捕获方式、缩放预设和显卡支持；游戏仍在运行'
-} catch { @{scaled=$false;error=$_.Exception.Message;processId=$GameProcessId}|ConvertTo-Json -Compress; exit 1 }
+} catch {
+ $failure=@{scaled=$false;error=$_.Exception.Message;processId=$GameProcessId}
+ if($InspectOnly) { $failure.ok=$false; $failure.state='unknown'; $failure.activeScaling=($activeScaling -eq $true) }
+ $failure|ConvertTo-Json -Compress; exit 1
+}

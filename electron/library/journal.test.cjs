@@ -4,7 +4,7 @@ const { createSessionJournal } = require("./journal.cjs");
 
 function memoryFs() {
   const files = new Map();
-  return { files, mkdirSync() {}, readFileSync(file) { if (!files.has(file)) throw new Error("missing"); return files.get(file); }, writeFileSync(file, value) { files.set(file, value); } };
+  return { files, mkdirSync() {}, readFileSync(file) { if (!files.has(file)) throw Object.assign(new Error("missing"), { code: 'ENOENT' }); return files.get(file); }, writeFileSync(file, value) { files.set(file, value); } };
 }
 
 test("session journal records, snapshots, and removes sessions", () => {

@@ -1,4 +1,17 @@
 const fs = require("node:fs");
+const path = require("node:path");
+const { isGameEnhancementEnabled } = require("./game-enhancement.cjs");
+
+function shouldUseWarmMagpieLaunch(game, localePlan) {
+  return isGameEnhancementEnabled(game, "magpie")
+    && !localePlan
+    && path.extname(String(game?.executablePath || "")).toLowerCase() === ".exe"
+    && game?.runAsAdministrator !== true;
+}
+
+function shouldTriggerMagpieAfterLaunch(game, warmMagpieLaunch) {
+  return isGameEnhancementEnabled(game, "magpie") && !warmMagpieLaunch;
+}
 
 function validateMagpiePath(magpiePath, fsImpl = fs) {
   const value = String(magpiePath || "").trim();
@@ -35,4 +48,11 @@ async function prepareMagpieScaling(processId, settings = {}, { waitForWindow, i
   return { ...result, integration: "magpie", sourceWindowed: true, mode: "fullscreen" };
 }
 
-module.exports = { validateMagpiePath, ensureMagpieRunning, launchWithIntegration, prepareMagpieScaling };
+module.exports = {
+  validateMagpiePath,
+  ensureMagpieRunning,
+  launchWithIntegration,
+  prepareMagpieScaling,
+  shouldUseWarmMagpieLaunch,
+  shouldTriggerMagpieAfterLaunch
+};

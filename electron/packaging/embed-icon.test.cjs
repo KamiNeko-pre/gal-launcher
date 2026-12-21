@@ -36,3 +36,23 @@ test("post-pack embedder replaces every EXE icon group with every ICO size", () 
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("post-pack embedder preserves the launcher's ordinary user privilege level", () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gal-launcher-manifest-test-"));
+  const targetExe = path.join(tempDir, "Gal Launcher.exe");
+
+  try {
+    fs.copyFileSync(sourceExe, targetExe);
+    replaceExeIcon(targetExe, sourceIcon);
+
+    const executable = NtExecutable.from(fs.readFileSync(targetExe));
+    const resources = NtExecutableResource.from(executable);
+    const manifest = resources.entries.find((entry) => entry.type === 24 && entry.id === 1);
+
+    assert.ok(manifest);
+    assert.match(Buffer.from(manifest.bin).toString("utf8"), /requestedExecutionLevel level="asInvoker"/);
+    assert.doesNotMatch(Buffer.from(manifest.bin).toString("utf8"), /requestedExecutionLevel level="requireAdministrator"/);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

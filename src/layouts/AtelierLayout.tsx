@@ -1,8 +1,10 @@
 import { formatPlayTime } from "../utils";
 import { CollectionScopeSelect } from "../components/CollectionScopeSelect";
 import type { LibraryController } from "../useLibrary";
+import { useManualReorder } from '../library/useManualReorder';
 
 export function AtelierLayout({ lib }: { lib: LibraryController }) {
+  const reorder = useManualReorder({ games: lib.collectionGames, sort: lib.collectionSort, reorder: lib.reorderVisibleGames });
   const {
     query, setQuery,
     statusFilter, setStatusFilter,
@@ -63,6 +65,7 @@ export function AtelierLayout({ lib }: { lib: LibraryController }) {
                     key={game.id}
                     className={`cat-card ${game.id === selected?.id ? "on" : ""}`}
                     data-game-id={game.id}
+                    {...reorder.cardProps(game.id)}
                     style={{ "--r": `${((i % 5) - 2) * 1.6}deg` } as React.CSSProperties}
                     onClick={() => openCollectionGame(game.id)}
                     onContextMenu={(e) => openContextMenu(e, game)}
@@ -70,7 +73,7 @@ export function AtelierLayout({ lib }: { lib: LibraryController }) {
                     <div className="cat-ph" style={poster ? { backgroundImage: `url("${poster}")` } : undefined}>
                       {!poster && <div className="cat-empty">no photo</div>}
                     </div>
-                    <span>{game.title}</span>
+                    <span>{lib.displayTitleOf(game)}</span>
                   </button>
                 );
               })}
@@ -88,7 +91,7 @@ export function AtelierLayout({ lib }: { lib: LibraryController }) {
             </div>
             <div className="hand">
               <span className="num">No.{String(no).padStart(3, "0")} ・ {selected.developer || "—"} ・ {selected.releaseDate || "—"}</span>
-              <h1>{selected.title}</h1>
+              <h1>{lib.displayTitleOf(selected)}</h1>
               {selected.originalTitle && <p className="kana">{selected.originalTitle}</p>}
               <p className="memo">{selected.description || "还没有写下感想，点开资料卡补全这部作品 ♡"}</p>
               <div className="rate"><em>{selected.status} ・ {formatPlayTime(selected.totalPlaySeconds || 0)}</em></div>
@@ -177,7 +180,7 @@ export function AtelierLayout({ lib }: { lib: LibraryController }) {
                 onContextMenu={(e) => openContextMenu(e, game)}
               >
                 <div className="s-ph" style={poster ? { backgroundImage: `url("${poster}")` } : undefined} />
-                <span>{game.title}</span>
+                <span>{lib.displayTitleOf(game)}</span>
               </button>
             );
           })}

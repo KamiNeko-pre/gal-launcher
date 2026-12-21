@@ -1206,3 +1206,87 @@
 [data-theme="monolux"] .plate{
   width:98px;
 }
+
+/* LUMEN SHELF: the detail sheet follows the bright green-paper surface. */
+[data-theme="monolux"] .side-sheet{
+  background:linear-gradient(180deg,rgba(251,249,239,.96),rgba(236,247,243,.93));
+  border:1px solid rgba(16,38,34,.14);
+  border-left:2px solid rgba(0,162,143,.48);
+  border-radius:28px;
+  color:var(--ink);
+  font-family:"Manrope","Microsoft YaHei UI",sans-serif;
+  box-shadow:0 28px 72px rgba(13,45,39,.22),inset 0 1px 0 rgba(255,255,255,.86);
+  backdrop-filter:blur(22px) saturate(1.15);
+  scrollbar-color:rgba(16,38,34,.22) transparent;
+}
+[data-theme="monolux"] .side-sheet,
+[data-theme="monolux"] .side-sheet *{text-shadow:none !important}
+[data-theme="monolux"] .side-sheet .sheet-close{
+  color:var(--ink);border-color:var(--hair);background:rgba(255,255,255,.62);
+}
+[data-theme="monolux"] .side-sheet .sheet-close:hover{background:var(--gold-2);color:#fffdf7}
+[data-theme="monolux"] .side-sheet .sheet-kicker{color:var(--gold-3);font-family:"JetBrains Mono",monospace;font-size:10px;letter-spacing:.2em}
+[data-theme="monolux"] .side-sheet h1{font-family:"Noto Serif SC","Microsoft YaHei UI",serif;font-weight:800;color:var(--ink)}
+[data-theme="monolux"] .side-sheet .sheet-original{font-family:"Manrope","Microsoft YaHei UI",sans-serif;font-size:14px;color:var(--ink-soft)}
+[data-theme="monolux"] .side-sheet .sheet-divider{background:var(--hair)}
+[data-theme="monolux"] .side-sheet .status-pill{border-color:var(--hair);background:rgba(255,255,255,.6);color:var(--ink);font-family:"Manrope","Microsoft YaHei UI",sans-serif;font-style:normal}
+[data-theme="monolux"] .side-sheet .status-pill.active{background:linear-gradient(135deg,var(--gold-1),#fff4bf);border-color:rgba(240,201,90,.62);color:var(--ink)}
+[data-theme="monolux"] .side-sheet .status-pill.done{background:rgba(0,162,143,.14);border-color:rgba(0,162,143,.36);color:var(--gold-3)}
+[data-theme="monolux"] .side-sheet .status-pill.wish{background:rgba(47,143,131,.1);border-color:rgba(47,143,131,.32);color:var(--gold-3)}
+[data-theme="monolux"] .side-sheet .playing-pill{background:rgba(0,162,143,.16) !important;border:1px solid rgba(0,162,143,.38);color:var(--gold-3) !important}
+[data-theme="monolux"] .side-sheet .status-pill.unavailable{background:rgba(180,60,70,.1);border-color:rgba(180,60,70,.28);color:#8c454b}
+[data-theme="monolux"] .side-sheet .status-pill.warning{background:rgba(240,201,90,.18);border-color:rgba(195,150,36,.36);color:#795f1f}
+[data-theme="monolux"] .side-sheet .toolbar-btn{
+  border-color:var(--hair);color:var(--ink);background:rgba(255,255,255,.62);box-shadow:none;backdrop-filter:none;
+}
+[data-theme="monolux"] .side-sheet .toolbar-btn:hover{border-color:var(--gold-2);background:rgba(0,162,143,.1);color:var(--gold-3)}
+[data-theme="monolux"] .side-sheet .toolbar-btn.danger{border-color:rgba(180,60,70,.34);color:#9a4c51;background:rgba(255,255,255,.55)}
+[data-theme="monolux"] .side-sheet .toolbar-btn.danger:hover{background:#a9575b;color:#fff}
+[data-theme="monolux"] .side-sheet .sheet-enhancement,
+[data-theme="monolux"] .side-sheet .sheet-section,
+[data-theme="monolux"] .side-sheet .sheet-collapsible{
+  border-color:var(--hair);
+  background:rgba(255,255,255,.48);
+  box-shadow:0 8px 22px rgba(13,45,39,.06),inset 0 1px 0 rgba(255,255,255,.7);
+  backdrop-filter:none;
+}
+[data-theme="monolux"] .side-sheet .sheet-enhancement-head span,
+[data-theme="monolux"] .side-sheet .sheet-section .section-heading,
+[data-theme="monolux"] .side-sheet .sheet-collapsible summary,
+[data-theme="monolux"] .side-sheet .completeness-head{color:var(--ink)}
+[data-theme="monolux"] .side-sheet .sheet-enhancement-head small,
+[data-theme="monolux"] .side-sheet .sheet-enhancement-hint,
+[data-theme="monolux"] .side-sheet .playtime-hero span,
+[data-theme="monolux"] .side-sheet .playtime-details div span,
+[data-theme="monolux"] .side-sheet .session-date,
+[data-theme="monolux"] .side-sheet .sheet-hint,
+[data-theme="monolux"] .side-sheet .sheet-empty{color:var(--ink-soft)}
+[data-theme="monolux"] .side-sheet .enhancement-quick{
+  border-color:var(--hair);background:rgba(255,255,255,.58);color:var(--ink);
+}
+[data-theme="monolux"] .side-sheet .enhancement-quick:hover:not(:disabled),
+[data-theme="monolux"] .side-sheet .enhancement-quick:focus-visible{border-color:var(--gold-2);background:rgba(0,162,143,.1);color:var(--gold-3)}
+[data-theme="monolux"] .side-sheet .enhancement-quick.enabled{border-color:rgba(0,162,143,.42);background:rgba(0,162,143,.14);color:var(--gold-3)}
+[data-theme="monolux"] .side-sheet .playtime-hero strong,
+[data-theme="monolux"] .side-sheet .playtime-details div strong{font-family:"Noto Serif SC","Microsoft YaHei UI",serif;color:var(--ink)}
+[data-theme="monolux"] .side-sheet .completeness-head strong{color:var(--gold-3)}
+[data-theme="monolux"] .side-sheet .completeness-bar{background:rgba(16,38,34,.1);border:1px solid rgba(16,38,34,.08)}
+[data-theme="monolux"] .side-sheet .completeness-fill{background:linear-gradient(90deg,var(--gold-1),var(--gold-2));box-shadow:0 0 12px rgba(0,162,143,.24)}
+[data-theme="monolux"] .side-sheet .sheet-collapsible summary{border-color:var(--hair)}
+[data-theme="monolux"] .side-sheet .session-collapsible{border-color:rgba(16,38,34,.1);background:rgba(255,255,255,.42)}
+[data-theme="monolux"] .side-sheet .session-item{background:rgba(16,38,34,.045);border-bottom:1px solid rgba(16,38,34,.08)}
+[data-theme="monolux"] .side-sheet .session-duration{color:var(--ink);font-weight:700}
+[data-theme="monolux"] .side-sheet .sheet-description{color:var(--ink);font-size:14px;line-height:1.75}
+[data-theme="monolux"] .side-sheet .soft-button{
+  min-height:36px;padding:8px 14px;border-color:var(--hair);
+  background:rgba(255,255,255,.62);color:var(--ink);box-shadow:none;backdrop-filter:none;
+}
+[data-theme="monolux"] .side-sheet .soft-button:hover:not(:disabled){background:rgba(0,162,143,.1);border-color:var(--gold-2)}
+[data-theme="monolux"] .side-sheet .soft-button:disabled{opacity:.5}
+[data-theme="monolux"] .side-sheet .playtime-adjust label,
+[data-theme="monolux"] .side-sheet .playtime-adjusted{color:var(--ink-soft)}
+[data-theme="monolux"] .side-sheet .playtime-adjust input{border:1px solid var(--hair);background:rgba(255,255,255,.7);color:var(--ink);padding:7px;border-radius:7px}
+[data-theme="monolux"] .side-sheet .sheet-path{border-color:rgba(16,38,34,.1);background:rgba(255,255,255,.52);color:var(--ink-soft)}
+[data-theme="monolux"] .side-sheet .sheet-delete-confirm{border-color:rgba(180,60,70,.24);background:rgba(180,60,70,.08)}
+[data-theme="monolux"] .side-sheet .sheet-delete-confirm button{border-color:var(--hair);background:rgba(255,255,255,.62);color:var(--ink)}
+[data-theme="monolux"] .side-sheet .sheet-delete-confirm button.confirm-yes{border-color:rgba(180,60,70,.38);background:rgba(180,60,70,.15);color:#8c454b}

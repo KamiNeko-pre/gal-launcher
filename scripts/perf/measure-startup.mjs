@@ -11,6 +11,10 @@ const profile = process.argv.includes("--profile") ? process.argv[process.argv.i
 const runs = Number(process.env.GAL_LAUNCHER_PERF_RUNS || 5);
 const fixture = path.join(root, "scripts", "perf", "fixtures", profile, "games.json");
 if (profile !== "current" && !existsSync(fixture)) throw new Error(`Unknown profile: ${profile}`);
+// Only "current" reads a real profile, and doing so writes to it. Every other
+// profile runs against a throwaway temp directory seeded from a fixture, which
+// is what acceptance runs must use so the user's library is never touched.
+const usesRealProfile = profile === "current";
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 async function processTreeMemory(pid) {
@@ -19,10 +23,9 @@ async function processTreeMemory(pid) {
 }
 
 async function runOnce(index) {
-  const isolated = profile !== "current";
-  const userData = isolated ? await mkdtemp(path.join(process.env.TEMP || process.cwd(), "gal-launcher-perf-")) : process.env.GAL_LAUNCHER_PERF_USER_DATA;
+  const userData = usesRealProfile ? process.env.GAL_LAUNCHER_PERF_USER_DATA : await mkdtemp(path.join(process.env.TEMP || process.cwd(), "gal-launcher-perf-"));
   if (!userData) throw new Error("--profile current requires GAL_LAUNCHER_PERF_USER_DATA");
-  if (isolated) {
+  if (!usesRealProfile) {
     await mkdir(path.join(userData, "library"), { recursive: true });
     await writeFile(path.join(userData, "library", "games.json"), await readFile(fixture));
   }
@@ -44,7 +47,7 @@ async function runOnce(index) {
     try { await execFileAsync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }); } catch {}
   } else child.kill();
   await sleep(500);
-  if (isolated) await rm(userData, { recursive: true, force: true });
+  if (!usesRealProfile) await rm(userData, { recursive: true, force: true });
   const peakBytes = Math.max(0, ...samples.map((sample) => sample.bytes || 0));
   return { run: index + 1, profile, peakWorkingSetBytes: peakBytes, marks };
 }

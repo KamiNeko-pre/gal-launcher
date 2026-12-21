@@ -2,8 +2,10 @@ import { useState } from "react";
 import { formatPlayTime } from "../utils";
 import { CollectionScopeSelect } from "../components/CollectionScopeSelect";
 import type { LibraryController } from "../useLibrary";
+import { useManualReorder } from '../library/useManualReorder';
 
 export function EditorialLayout({ lib }: { lib: LibraryController }) {
+  const reorder = useManualReorder({ games: lib.collectionGames, sort: lib.collectionSort, reorder: lib.reorderVisibleGames });
   const {
     query, setQuery,
     statusFilter, setStatusFilter,
@@ -127,6 +129,7 @@ export function EditorialLayout({ lib }: { lib: LibraryController }) {
                     key={game.id}
                     className={`cat-card ${game.id === selected?.id ? "on" : ""}`}
                     data-game-id={game.id}
+                    {...reorder.cardProps(game.id)}
                     onClick={() => openCollectionGame(game.id)}
                     onContextMenu={(e) => openContextMenu(e, game)}
                   >
@@ -134,7 +137,7 @@ export function EditorialLayout({ lib }: { lib: LibraryController }) {
                       {!poster && <div className="cat-empty">NO IMAGE</div>}
                     </div>
                     <div className="cat-info">
-                      <strong>{game.title}</strong>
+                      <strong>{lib.displayTitleOf(game)}</strong>
                       <em>{game.developer || game.status}</em>
                     </div>
                   </button>
@@ -158,7 +161,7 @@ export function EditorialLayout({ lib }: { lib: LibraryController }) {
               <div className="plate-cap">封面故事 . COVER STORY</div>
             </div>
             <div className="caption">
-              <span>{selected.title}</span>
+              <span>{lib.displayTitleOf(selected)}</span>
               <em>{selected.developer || "Visual Novel"} . {selected.releaseDate || "—"}</em>
             </div>
           </section>
@@ -166,7 +169,7 @@ export function EditorialLayout({ lib }: { lib: LibraryController }) {
           <section className="page right">
             <div className="folio">p. {String(folio + 1).padStart(3, "0")}</div>
             <div className="kicker">特集 . 第 {String(folio).padStart(3, "0")} 号</div>
-            <h1>{selected.title}</h1>
+            <h1>{lib.displayTitleOf(selected)}</h1>
             {selected.originalTitle && <p className="standfirst">{selected.originalTitle}</p>}
             <p className="body-text">
               {selected.description
@@ -227,7 +230,7 @@ export function EditorialLayout({ lib }: { lib: LibraryController }) {
               onContextMenu={(e) => openContextMenu(e, game)}
             >
               <span className="tn">{String(i + 1).padStart(3, "0")}</span>
-              <span className="tt">{game.title}</span>
+              <span className="tt">{lib.displayTitleOf(game)}</span>
             </button>
           ))}
           {list.length === 0 && <span className="toc-empty">没有匹配作品</span>}

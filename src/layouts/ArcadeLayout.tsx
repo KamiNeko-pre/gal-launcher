@@ -2,8 +2,10 @@ import type { CSSProperties } from "react";
 import { formatPlayTime } from "../utils";
 import { CollectionScopeSelect } from "../components/CollectionScopeSelect";
 import type { LibraryController } from "../useLibrary";
+import { useManualReorder } from '../library/useManualReorder';
 
 export function ArcadeLayout({ lib }: { lib: LibraryController }) {
+  const reorder = useManualReorder({ games: lib.collectionGames, sort: lib.collectionSort, reorder: lib.reorderVisibleGames });
   const {
     query, setQuery,
     statusFilter, setStatusFilter,
@@ -99,13 +101,14 @@ export function ArcadeLayout({ lib }: { lib: LibraryController }) {
                           key={game.id}
                           className={`cat-card ${game.id === selected?.id ? "on" : ""}`}
                           data-game-id={game.id}
+                          {...reorder.cardProps(game.id)}
                           onClick={() => openCollectionGame(game.id)}
                           onContextMenu={(e) => openContextMenu(e, game)}
                         >
                           <div className="cat-art" style={poster ? { backgroundImage: `url("${poster}")` } : undefined}>
                             {!poster && <div className="cat-empty">NO DATA</div>}
                           </div>
-                          <strong>{game.title}</strong>
+                          <strong>{lib.displayTitleOf(game)}</strong>
                         </button>
                       );
                     })}
@@ -126,7 +129,7 @@ export function ArcadeLayout({ lib }: { lib: LibraryController }) {
                 </div>
                 <div className="game-info">
                   <div className="g-id">STAGE {String(stageNo).padStart(3, "0")} . {selected.developer || "UNKNOWN"} . {selected.releaseDate || "----"}</div>
-                  <h1>{selected.title}<span className="blink">_</span></h1>
+                  <h1>{lib.displayTitleOf(selected)}<span className="blink">_</span></h1>
                   <div className="rpg">
                     <div><span>TIME</span><b style={{ "--p": "88%" } as CSSProperties & Record<"--p", string>} /><i>{formatPlayTime(selected.totalPlaySeconds || 0)}</i></div>
                     <div><span>RUNS</span><b style={{ "--p": "62%" } as CSSProperties & Record<"--p", string>} /><i>{selected.playCount}</i></div>

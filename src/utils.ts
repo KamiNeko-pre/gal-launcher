@@ -1,4 +1,5 @@
 import type { Game, GameStatus } from "./types";
+import { displayPlaySeconds } from "./library/play-time-adjustment";
 
 export const statuses: GameStatus[] = ["想玩", "未开始", "进行中", "已通关", "搁置"];
 
@@ -55,12 +56,11 @@ export function formatPlayTime(seconds = 0) {
   return `${Math.round(hours)} 小时`;
 }
 
+// Plan T13 / ADJ-01: automatic total + the manual correction + the session that
+// is running right now, each counted exactly once. Every surface goes through
+// here so the list, the detail sheet and every theme cannot disagree.
 export function getTotalPlaySeconds(game: Game, nowMs = Date.now()) {
-  const stored = game.totalPlaySeconds ?? 0;
-  if (!game.currentSessionStartedAt) return stored;
-  const startedMs = new Date(game.currentSessionStartedAt).getTime();
-  if (!Number.isFinite(startedMs)) return stored;
-  return stored + Math.max(0, Math.round((nowMs - startedMs) / 1000));
+  return displayPlaySeconds(game, nowMs);
 }
 
 export function metadataChecks(game: Game) {
@@ -79,6 +79,10 @@ export function completeness(game: Game) {
   return Math.round((checks.filter((item) => item.ok).length / checks.length) * 100);
 }
 
+// ADJ-05: "recent two weeks" counts real play only. A manual correction is a
+// bookkeeping edit with no session behind it, so it must never inflate this
+// figure -- otherwise correcting a game would make it look like it had been
+// played in the last fortnight. Sessions are the only source here.
 export function getRecentTwoWeeksSeconds(game: Game, nowMs = Date.now()) {
   const sessions = game.sessions ?? [];
   const cutoff = nowMs - 14 * 24 * 60 * 60 * 1000;
@@ -105,12 +109,19 @@ export function makeGame(picked: PickedLaunchFile): Game {
     id: crypto.randomUUID(),
     title: picked.title,
     originalTitle: picked.originalTitle ?? "",
+    titleAliases: picked.titleAliases,
+    localizedTitles: picked.localizedTitles,
     description: picked.description ?? "",
     developer: picked.developer ?? "",
     releaseDate: picked.releaseDate ?? "",
     installPath: picked.installPath,
     executablePath: picked.executablePath,
     workingDirectory: picked.workingDirectory,
+    ...(picked.launchIconDataUrl ? { launchIconDataUrl: picked.launchIconDataUrl } : {}),
+    ...(picked.launchFileType ? { launchFileType: picked.launchFileType } : {}),
+    ...(picked.launchTargetPath ? { launchTargetPath: picked.launchTargetPath } : {}),
+    ...(picked.launchTargetArguments ? { launchTargetArguments: picked.launchTargetArguments } : {}),
+    ...(picked.launchTargetWorkingDirectory ? { launchTargetWorkingDirectory: picked.launchTargetWorkingDirectory } : {}),
     coverPath: picked.coverPath ?? "",
     backgroundPath: picked.backgroundPath || picked.coverPath || "",
     status: "未开始",
@@ -118,6 +129,10 @@ export function makeGame(picked: PickedLaunchFile): Game {
     rating: 0,
     playCount: 0,
     totalPlaySeconds: 0,
+    // Plan T13: start with an explicit zero rather than leaving it undefined,
+    // so "has this been corrected" is never ambiguous.
+    playTimeAdjustmentSeconds: 0,
+    playTimeAdjustmentUpdatedAt: null,
     currentSessionId: null,
     currentSessionStartedAt: null,
     lastPlayedAt: null,

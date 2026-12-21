@@ -1,8 +1,10 @@
 import { formatPlayTime } from "../utils";
 import { CollectionScopeSelect } from "../components/CollectionScopeSelect";
 import type { LibraryController } from "../useLibrary";
+import { useManualReorder } from '../library/useManualReorder';
 
 export function MonoLuxLayout({ lib }: { lib: LibraryController }) {
+  const reorder = useManualReorder({ games: lib.collectionGames, sort: lib.collectionSort, reorder: lib.reorderVisibleGames });
   const {
     query, setQuery,
     statusFilter, setStatusFilter,
@@ -81,6 +83,7 @@ export function MonoLuxLayout({ lib }: { lib: LibraryController }) {
                     key={game.id}
                     className={`cat-card ${game.id === selected?.id ? "on" : ""}`}
                     data-game-id={game.id}
+                    {...reorder.cardProps(game.id)}
                     onClick={() => openCollectionGame(game.id)}
                     onContextMenu={(e) => openContextMenu(e, game)}
                   >
@@ -88,7 +91,7 @@ export function MonoLuxLayout({ lib }: { lib: LibraryController }) {
                       {!cv && <span className="cat-empty">N&deg;</span>}
                     </div>
                     <span className="pn">{String(i + 1).padStart(3, "0")}</span>
-                    <b>{game.title}</b>
+                    <b>{lib.displayTitleOf(game)}</b>
                     <em>{game.developer || "Unknown studio"}</em>
                   </button>
                 );
@@ -111,7 +114,7 @@ export function MonoLuxLayout({ lib }: { lib: LibraryController }) {
               </div>
               <figcaption className="plaque">
                 <span className="no">N&deg; {String(no).padStart(3, "0")}</span>
-                <strong>{selected.title}</strong>
+                <strong>{lib.displayTitleOf(selected)}</strong>
                 <em>{selected.developer || "Unknown"} · {selected.releaseDate || "No date"}</em>
               </figcaption>
             </figure>
@@ -123,7 +126,7 @@ export function MonoLuxLayout({ lib }: { lib: LibraryController }) {
 
           <aside className="placard">
             <div className="kicker">CURRENT TITLE · {String(no).padStart(3, "0")}</div>
-            <h1><span className="serif">{selected.title}</span>{selected.originalTitle && <span className="thin">{selected.originalTitle}</span>}</h1>
+            <h1><span className="serif">{lib.displayTitleOf(selected)}</span>{selected.originalTitle && <span className="thin">{selected.originalTitle}</span>}</h1>
             {selected.description && <p className="lede">{selected.description}</p>}
             <dl className="spec">
               <dt>Studio</dt><dd>{selected.developer || "Unknown"}</dd>
@@ -181,7 +184,7 @@ export function MonoLuxLayout({ lib }: { lib: LibraryController }) {
               >
                 <div className="pcv" style={cv ? { backgroundImage: `url("${cv}")` } : undefined} />
                 <span className="pn">{String(i + 1).padStart(3, "0")}</span>
-                <b>{game.title}</b>
+                <b>{lib.displayTitleOf(game)}</b>
               </button>
             );
           })}

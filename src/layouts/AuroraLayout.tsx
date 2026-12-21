@@ -1,8 +1,10 @@
 import { formatPlayTime } from "../utils";
 import { CollectionScopeSelect } from "../components/CollectionScopeSelect";
 import type { LibraryController } from "../useLibrary";
+import { useManualReorder } from '../library/useManualReorder';
 
 export function AuroraLayout({ lib }: { lib: LibraryController }) {
+  const reorder = useManualReorder({ games: lib.collectionGames, sort: lib.collectionSort, reorder: lib.reorderVisibleGames });
   const {
     query, setQuery,
     statusFilter, setStatusFilter,
@@ -107,13 +109,14 @@ export function AuroraLayout({ lib }: { lib: LibraryController }) {
                         key={game.id}
                         className={`au-collection-card ${game.id === selected?.id ? "on" : ""}`}
                         data-game-id={game.id}
+                        {...reorder.cardProps(game.id)}
                         onClick={() => openCollectionGame(game.id)}
                         onContextMenu={(e) => openContextMenu(e, game)}
                       >
                         <span className="au-collection-art" style={cv ? { backgroundImage: `url("${cv}")` } : undefined}>
                           {!cv && <i>{game.title.slice(0, 2)}</i>}
                         </span>
-                        <b>{game.title}</b>
+                        <b>{lib.displayTitleOf(game)}</b>
                         <em>{game.developer || game.status}</em>
                       </button>
                     );
@@ -142,7 +145,7 @@ export function AuroraLayout({ lib }: { lib: LibraryController }) {
 
               <div className="title-block">
                 <span className="meta">{selected.developer || "—"} ・ {selected.releaseDate || "—"} ・ {selected.tags.slice(0, 2).join(" / ") || "VISUAL NOVEL"}</span>
-                <h1>{selected.title}</h1>
+                <h1>{lib.displayTitleOf(selected)}</h1>
                 {selected.originalTitle && <p className="sub">{selected.originalTitle}</p>}
 
                 <div className="acts">
@@ -221,7 +224,7 @@ export function AuroraLayout({ lib }: { lib: LibraryController }) {
                 className={`frame ${game.id === selected?.id ? "on" : ""}`}
                 data-game-id={game.id}
                 style={cv ? { backgroundImage: `url("${cv}")` } : undefined}
-                title={game.title}
+                title={lib.displayTitleOf(game)}
                   onClick={() => { if (viewMode === "collection") openCollectionGame(game.id); else setSelectedId(game.id); }}
                 onContextMenu={(e) => openContextMenu(e, game)}
               >

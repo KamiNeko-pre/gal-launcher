@@ -1,5 +1,7 @@
 import React from "react";
 import { CollectionScopeSelect } from "../components/CollectionScopeSelect";
+import { COLLECTION_SORT_OPTIONS } from "../library/collection-order";
+import { useManualReorder } from "../library/useManualReorder";
 import {
   Clock3,
   Download,
@@ -143,7 +145,7 @@ export function CinemaLayout({ lib }: { lib: LibraryController }) {
     bookshelves,
     collectionScope, setCollectionScope,
     collectionBookshelfId, setCollectionBookshelfId,
-    collectionSort, setCollectionSort, collectionSortDirection, toggleCollectionSortDirection,
+    collectionSort, setCollectionSort, collectionSortDirection, toggleCollectionSortDirection, reorderVisibleGames,
     collectionBaseCount, openCollectionGame, clearCollectionFilters,
     setNotice,
     createBookshelf, renameBookshelf, moveBookshelf, addGamesToBookshelves, removeGamesFromBookshelf, deleteBookshelf,
@@ -170,6 +172,14 @@ export function CinemaLayout({ lib }: { lib: LibraryController }) {
     importBackup,
     openContextMenu
   } = lib;
+
+// Plan T07: the same drag + keyboard reorder the category overlay uses, so
+// 手动排序 is not a dead end in the view the user actually lands on.
+const reorder = useManualReorder({
+  games: collectionGames,
+  sort: collectionSort,
+  reorder: reorderVisibleGames
+});
 
   return (
     <>
@@ -241,7 +251,7 @@ export function CinemaLayout({ lib }: { lib: LibraryController }) {
           <section className="collection-view" data-game-grid>
             <div className="collection-toolbar">
               <strong>书架 · {collectionGames.length} 部作品</strong>
-              <select className="collection-sort" aria-label="书架排序" value={collectionSort} onChange={event => setCollectionSort(event.target.value as typeof collectionSort)}><option value="lastPlayed">最近游玩</option><option value="title">标题 A–Z</option><option value="added">最近添加</option><option value="playTime">游玩时长</option><option value="releaseDate">发售日期</option><option value="rating">我的评分</option></select>
+              <select className="collection-sort" aria-label="书架排序" value={collectionSort} onChange={event => setCollectionSort(event.target.value as typeof collectionSort)}>{COLLECTION_SORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
               <button className="collection-sort-direction" onClick={toggleCollectionSortDirection}>{collectionSortDirection === "asc" ? "升序" : "降序"}</button>
             </div>
             <div className="collection-wall">
@@ -250,10 +260,11 @@ export function CinemaLayout({ lib }: { lib: LibraryController }) {
                 return (
                   <button
                     key={game.id}
-                    className="collection-poster-card"
+                    className={reorder.classNameFor(game.id, "collection-poster-card")}
                     data-game-id={game.id}
                     data-title-initial={titleInitial(game.title)}
-                    aria-label={game.title}
+                    aria-label={lib.displayTitleOf(game)}
+                    {...reorder.cardProps(game.id)}
                     onContextMenu={(e) => openContextMenu(e, game)}
                     onClick={() => {
                       openCollectionGame(game.id);
@@ -261,11 +272,11 @@ export function CinemaLayout({ lib }: { lib: LibraryController }) {
                     }}
                   >
                     <div className="collection-poster-art">
-                      {posterImage ? <img src={posterImage} alt="" decoding="async" /> : <Gamepad2 size={24} />}
+                      {posterImage ? <img src={posterImage} alt="" decoding="async" draggable={false} /> : <Gamepad2 size={24} />}
                       {game.playCount > 0 && <span className="collection-badge">{Math.min(game.playCount, 99)}</span>}
                     </div>
                     <div className="collection-poster-title">
-                      <strong>{game.title}</strong>
+                      <strong>{lib.displayTitleOf(game)}</strong>
                       <span>{game.developer || game.status}</span>
                     </div>
                   </button>
@@ -288,7 +299,7 @@ export function CinemaLayout({ lib }: { lib: LibraryController }) {
               <div className="showcase-glow" />
               <div className="showcase-overlay">
                 <p>{selected.developer || "Visual Novel"}</p>
-                <h1>{selected.title}</h1>
+                <h1>{lib.displayTitleOf(selected)}</h1>
                 <span>{selected.originalTitle || selected.releaseDate || "本地游戏"}</span>
               </div>
               <button className="floating-play" onClick={() => launch(selected)}>
@@ -332,10 +343,10 @@ export function CinemaLayout({ lib }: { lib: LibraryController }) {
               }}
             >
               {filteredGames.map((game, index) => (
-                <button key={game.id} className={`shelf-card ${game.id === selected?.id ? "active" : ""}`} data-game-id={game.id} style={{ '--i': index } as React.CSSProperties} onClick={() => setSelectedId(game.id)} onContextMenu={(e) => openContextMenu(e, game)} aria-label={game.title}>
+                <button key={game.id} className={`shelf-card ${game.id === selected?.id ? "active" : ""}`} data-game-id={game.id} style={{ '--i': index } as React.CSSProperties} onClick={() => setSelectedId(game.id)} onContextMenu={(e) => openContextMenu(e, game)} aria-label={lib.displayTitleOf(game)}>
                   <div className="shelf-cover">
                     {imageCache[game.coverPath] ? <img src={imageCache[game.coverPath]} alt="" decoding="async" /> : <Gamepad2 size={30} />}
-                    <span>{game.title}</span>
+                    <span>{lib.displayTitleOf(game)}</span>
                   </div>
                 </button>
               ))}

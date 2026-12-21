@@ -171,7 +171,7 @@ function prepareLocaleEmulator(game, options = {}) {
   const targetPath = resolvePath(game.executablePath);
   if (path.extname(targetPath).toLowerCase() !== ".exe") {
     throw resultError(
-      failure("unsupported-target-type", "Locale Emulator integration requires a .exe target")
+      failure("unsupported-target-type", "转区启动仅支持 32 位 EXE，请选择实际游戏 EXE，或关闭转区后使用脚本、快捷方式启动")
     );
   }
 

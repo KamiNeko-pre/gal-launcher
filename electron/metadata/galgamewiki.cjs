@@ -155,6 +155,7 @@ function toMetadataPatch(item, confidence = 0) {
     metadataConfidence: confidence,
     title: item.title,
     originalTitle: item.originalTitle,
+    titleAliases: item.titleAliases || [],
     developer: item.developer,
     releaseDate: item.releaseDate,
     description,

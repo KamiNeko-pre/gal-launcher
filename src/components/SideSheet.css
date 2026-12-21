@@ -199,6 +199,18 @@
   color: #c8b898;
 }
 
+.status-pill.unavailable {
+  background: rgba(210, 95, 110, 0.12);
+  border-color: rgba(210, 95, 110, 0.3);
+  color: #c86b78;
+}
+
+.status-pill.warning {
+  background: rgba(205, 150, 70, 0.12);
+  border-color: rgba(205, 150, 70, 0.3);
+  color: #a87a38;
+}
+
 .playing-pill {
   border-color: rgba(130, 200, 150, 0.34) !important;
   background: rgba(70, 140, 90, 0.18) !important;
@@ -740,3 +752,9 @@
 .spinning {
   animation: spin 1s linear infinite;
 }
+.playtime-adjusted{display:block;margin-top:4px;font-size:12px;color:var(--text-secondary)}
+.playtime-adjust-open{margin-top:10px}
+.playtime-adjust{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.playtime-adjust label{font-size:12px;color:var(--text-secondary)}
+.playtime-adjust input{width:74px}
+.playtime-adjust-error{flex-basis:100%;color:#c0392b;font-size:12px;font-style:normal}

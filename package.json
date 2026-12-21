@@ -26,7 +26,7 @@
     "bangumi"
   ],
   "scripts": {
-    "test": "node --test electron/network/*.test.cjs electron/metadata/*.test.cjs electron/integrations/*.test.cjs electron/library/*.test.cjs electron/library/*.test.mjs electron/packaging/*.test.cjs electron/play-session/*.test.cjs electron/window/*.test.cjs electron/search/*.test.cjs src/useLibrary.request-state.test.mjs src/scroll/*.test.mjs tools/library-navigation-contract.test.mjs",
+    "test": "node --test electron/network/*.test.cjs electron/metadata/*.test.cjs electron/integrations/*.test.cjs electron/library/*.test.cjs electron/library/*.test.mjs electron/packaging/*.test.cjs electron/play-session/*.test.cjs electron/storage/*.test.cjs electron/window/*.test.cjs electron/search/*.test.cjs src/useLibrary.request-state.test.mjs src/scroll/*.test.mjs src/library/*.test.mjs tools/library-navigation-contract.test.mjs",
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
     "build": "tsc && vite build",
     "check": "npm test && npm run build",
@@ -53,12 +53,24 @@
     ],
     "extraResources": [
       {
+        "from": "electron/integrations/admin-magpie-launch.ps1",
+        "to": "admin-magpie-launch.ps1"
+      },
+      {
+        "from": "electron/library/launch-game.ps1",
+        "to": "launch-game.ps1"
+      },
+      {
         "from": "electron/integrations/invoke-magpie.ps1",
         "to": "invoke-magpie.ps1"
       },
       {
         "from": "electron/integrations/prepare-locale-runtime.ps1",
         "to": "prepare-locale-runtime.ps1"
+      },
+      {
+        "from": "electron/library/iso-mount.ps1",
+        "to": "iso-mount.ps1"
       },
       {
         "from": "build/icon.ico",

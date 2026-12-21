@@ -15,28 +15,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
+
+      - name: Install frontend dependencies
+        working-directory: frontend
         run: npm ci
 
-      - name: Build
-        run: npm run check
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
 
-      - name: Package Windows app
-        run: npm run dist
+      - name: Go vet
+        run: go vet ./...
 
-      - name: Zip unpacked app
+      - name: Package Windows executable
         shell: pwsh
         run: |
-          Compress-Archive -Path "release/win-unpacked/*" -DestinationPath "Gal-Launcher-win-unpacked.zip" -Force
+          $tmpData = Join-Path $env:RUNNER_TEMP "gal-launcher-v2-ci-data"
+          New-Item -ItemType Directory -Path $tmpData -Force | Out-Null
+          $env:GAL_LAUNCHER_V2_USER_DATA = $tmpData
+          wails build -s
+
+      - name: Zip Windows artifact
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build/bin/gal-launcher-v2.exe" -DestinationPath "Gal-Launcher-v2-windows-amd64.zip" -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Gal-Launcher-win-unpacked
-          path: Gal-Launcher-win-unpacked.zip
+          name: Gal-Launcher-v2-windows-amd64
+          path: Gal-Launcher-v2-windows-amd64.zip

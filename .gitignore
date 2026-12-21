@@ -19,8 +19,9 @@ out/
 # Local maintenance scripts used while developing a personal library.
 # They may contain one-off fixes, local cache assumptions, or source-specific probes.
 scripts/*
-!scripts/perf/
-!scripts/perf/**
+!scripts/bench_standalone.ps1
+!scripts/seed/
+!scripts/seed/**
 
 # Logs and caches
 *.log
@@ -60,8 +61,12 @@ artifacts/
 .codegraph/
 .gstack/
 .tmp*/
-tools/*
-!tools/library-navigation-contract.test.mjs
+tools/
+HANDOFF*.md
+docs/*_PLAN*.md
+docs/*_SPEC.md
+docs/*_ACCEPTANCE*.md
+docs/*_RESEARCH*.md
 docs/FEATURE_TODO.md
 docs/BOOKSHELF_IMMERSION_SPEC.md
 docs/assets/screenshots/cinema-showcase-oversized-cover-bug.png
@@ -71,15 +76,16 @@ docs/superpowers/
 docs/COMPETITIVE_REVIEW.md
 fix-codex-computer-use-offline.ps1
 
-# Keep only production icon assets in build/
+# Keep only production Wails app assets in build/
 build/*
-!build/icon.ico
-!build/icon.png
-!build/electron-icon.png
+!build/appicon.png
+!build/windows/
+!build/windows/**
 
-# v2 (Go + Wails) build outputs and local assistant/perf data
-v2/build/bin/
-v2/frontend/package.json.md5
+# Go + Wails build outputs and local assistant/perf data
+build/bin/
+frontend/package.json.md5
+frontend/dist/
 scripts/perf/fixtures/current/
 scripts/perf/fixtures/sampled/
 .opencode/

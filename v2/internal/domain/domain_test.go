@@ -189,3 +189,42 @@ func TestNormalizeCollectionPreferenceAndProviderSettings(t *testing.T) {
 		t.Fatalf("expected bangumi first by priority, got %+v", active)
 	}
 }
+
+func TestApplyPatchHeroFitAndFocalClamp(t *testing.T) {
+	base := Game{ID: "g1", Title: "Test", Status: StatusInProgress}
+	coverFit := HeroFitCover
+	fx := 125.44
+	fy := -12.0
+	updated, err := ApplyPatch(base, GamePatch{
+		Mode:       PatchModeManual,
+		HeroFit:    &coverFit,
+		HeroFocalX: &fx,
+		HeroFocalY: &fy,
+	})
+	if err != nil {
+		t.Fatalf("ApplyPatch failed: %v", err)
+	}
+	if updated.HeroFit != HeroFitCover {
+		t.Fatalf("expected HeroFit=cover, got %q", updated.HeroFit)
+	}
+	if updated.HeroFocalX == nil || *updated.HeroFocalX != 100 || updated.HeroFocalY == nil || *updated.HeroFocalY != 0 {
+		t.Fatalf("expected clamped focal (100, 0), got (%v, %v)", updated.HeroFocalX, updated.HeroFocalY)
+	}
+
+	containFit := HeroFitContain
+	reset, err := ApplyPatch(updated, GamePatch{
+		Mode:    PatchModeManual,
+		HeroFit: &containFit,
+	})
+	if err != nil {
+		t.Fatalf("ApplyPatch contain reset failed: %v", err)
+	}
+	if reset.HeroFit != "" {
+		t.Fatalf("expected contain mode to normalize to empty default, got %q", reset.HeroFit)
+	}
+
+	invalidFit := HeroFitMode("stretch")
+	if _, err := ApplyPatch(base, GamePatch{HeroFit: &invalidFit}); err == nil {
+		t.Fatal("expected invalid HeroFitMode to be rejected")
+	}
+}

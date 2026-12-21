@@ -151,7 +151,7 @@ func (s *ImportService) CancelLaunchScan() bool {
 
 // PickLaunchFile opens a native file picker for EXE/BAT/CMD/LNK launch targets.
 func (s *ImportService) PickLaunchFile(defaultPath string) (*PickedLaunchFile, error) {
-	selected, err := s.c.dialogs.OpenFile("选择游戏启动文件", defaultPath, []DialogFilter{
+	selected, err := s.c.dialogs.OpenFile("选择游戏启动文件", resolveDialogDefaultDir(defaultPath), []DialogFilter{
 		{DisplayName: "游戏启动文件 (*.exe, *.bat, *.cmd, *.lnk)", Pattern: "*.exe;*.bat;*.cmd;*.lnk"},
 	})
 	if err != nil || strings.TrimSpace(selected) == "" {

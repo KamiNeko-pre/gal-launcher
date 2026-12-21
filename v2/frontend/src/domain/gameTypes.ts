@@ -38,6 +38,7 @@ export interface PlaySession {
 export type LaunchFileType = "EXE" | "BAT" | "CMD" | "LNK" | "UNKNOWN";
 export type ISOPurpose = "game" | "installer" | "data-disc" | "unknown" | "emulator";
 export type MagpiePresetId = "light" | "balanced" | "quality" | "fourK";
+export type HeroFitMode = "contain" | "cover";
 export type EnhancementToolId = "localeEmulator" | "magpie" | "lunaTranslator";
 export type TranslationStatus = "success" | "already_zh" | "failed" | "partial" | "empty";
 export type BgmRatingStatus =
@@ -111,6 +112,9 @@ export interface Game {
   workingDirectory?: string;
   coverPath?: string;
   backgroundPath?: string;
+  heroFit?: HeroFitMode;
+  heroFocalX?: number;
+  heroFocalY?: number;
   status?: GameStatus | string;
   archived?: boolean;
   archivedAt?: string;
@@ -197,6 +201,9 @@ export type GamePatch = Partial<
     | "workingDirectory"
     | "coverPath"
     | "backgroundPath"
+    | "heroFit"
+    | "heroFocalX"
+    | "heroFocalY"
     | "status"
     | "nsfw"
     | "tags"

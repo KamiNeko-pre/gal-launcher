@@ -2,11 +2,41 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"gal-launcher-v2/internal/domain"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// resolveDialogDefaultDir normalizes a file or directory path into the nearest
+// existing directory acceptable to Wails' native Open/Save/Directory dialogs.
+// When rawPath points to a file (existing or deleted), it opens that file's
+// parent folder; if ancestor folders were moved or the drive is unavailable, it
+// walks up to the nearest existing directory or falls back to "" (OS default).
+func resolveDialogDefaultDir(rawPath string) string {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" {
+		return ""
+	}
+	candidate := filepath.Clean(trimmed)
+	if !filepath.IsAbs(candidate) {
+		return ""
+	}
+	for {
+		info, err := os.Stat(candidate)
+		if err == nil && info.IsDir() {
+			return candidate
+		}
+		parent := filepath.Dir(candidate)
+		if parent == candidate {
+			return ""
+		}
+		candidate = parent
+	}
+}
 
 // EventEmitter abstracts Wails runtime event emission for headless testing.
 type EventEmitter interface {
@@ -58,7 +88,7 @@ func (d *wailsDialogProvider) OpenFile(title, defaultDir string, filters []Dialo
 	}
 	return wailsruntime.OpenFileDialog(ctx, wailsruntime.OpenDialogOptions{
 		Title:            title,
-		DefaultDirectory: defaultDir,
+		DefaultDirectory: resolveDialogDefaultDir(defaultDir),
 		Filters:          wf,
 	})
 }
@@ -74,7 +104,7 @@ func (d *wailsDialogProvider) SaveFile(title, defaultDir, defaultFilename string
 	}
 	return wailsruntime.SaveFileDialog(ctx, wailsruntime.SaveDialogOptions{
 		Title:            title,
-		DefaultDirectory: defaultDir,
+		DefaultDirectory: resolveDialogDefaultDir(defaultDir),
 		DefaultFilename:  defaultFilename,
 		Filters:          wf,
 	})
@@ -87,7 +117,7 @@ func (d *wailsDialogProvider) OpenDirectory(title, defaultDir string) (string, e
 	}
 	return wailsruntime.OpenDirectoryDialog(ctx, wailsruntime.OpenDialogOptions{
 		Title:            title,
-		DefaultDirectory: defaultDir,
+		DefaultDirectory: resolveDialogDefaultDir(defaultDir),
 	})
 }
 

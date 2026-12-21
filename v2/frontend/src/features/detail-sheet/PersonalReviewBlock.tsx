@@ -162,7 +162,7 @@ export function PersonalReviewBlock({ game }: PersonalReviewBlockProps) {
               aria-expanded={false}
               onClick={openEditor}
             >
-              <PenLine size={12} />
+              <PenLine size={12} aria-hidden="true" />
               <span>{hasContent ? "编辑评语" : "评分 / 评语"}</span>
             </button>
           </div>
@@ -180,6 +180,7 @@ export function PersonalReviewBlock({ game }: PersonalReviewBlockProps) {
                   name="rating"
                   type="text"
                   inputMode="decimal"
+                  enterKeyHint="done"
                   autoComplete="off"
                   spellCheck={false}
                   value={ratingText}

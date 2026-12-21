@@ -7,6 +7,7 @@ import type { ThemeViewProps } from "../contract";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
+import { useNaturalAspectRatio } from "../useNaturalAspectRatio";
 
 function formatMinuteClock(): string {
   return new Date().toLocaleTimeString("en-GB", {
@@ -70,6 +71,7 @@ export function ArcadeLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
+  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
 
   const [clock, setClock] = useState(formatMinuteClock);
   useEffect(() => {
@@ -258,31 +260,32 @@ export function ArcadeLayout({ view }: { view: ThemeViewProps }) {
               </div>
             ) : selected ? (
               <div className="game-view">
-                <div
-                  className="poster"
-                  style={
-                    selectedImage
-                      ? ({ "--poster-img": `url("${selectedImage}")` } as CSSProperties & Record<"--poster-img", string>)
-                      : undefined
-                  }
-                >
-                  {selectedImage ? (
-                    <img
-                      src={selectedImage}
-                      alt=""
-                      loading="eager"
-                      decoding="async"
-                      fetchPriority="high"
-                      draggable={false}
-                    />
-                  ) : (
-                    <div className="poster-empty">NO SIGNAL</div>
-                  )}
-                  <div className="corner tl" />
-                  <div className="corner tr" />
-                  <div className="corner bl" />
-                  <div className="corner br" />
-                  <div className="loaded">NOW LOADED</div>
+                <div className="poster-slot">
+                  <div
+                    className={selectedImage ? "poster has-image" : "poster is-empty"}
+                    style={selectedImage ? heroFrame.ratioStyle : undefined}
+                  >
+                    {selectedImage ? (
+                      <img
+                        ref={heroFrame.imgRef}
+                        src={selectedImage}
+                        style={heroFrame.imgStyle}
+                        alt=""
+                        loading="eager"
+                        decoding="async"
+                        fetchPriority="high"
+                        draggable={false}
+                        onLoad={heroFrame.onLoad}
+                      />
+                    ) : (
+                      <div className="poster-empty">NO SIGNAL</div>
+                    )}
+                    <div className="corner tl" />
+                    <div className="corner tr" />
+                    <div className="corner bl" />
+                    <div className="corner br" />
+                    <div className="loaded">NOW LOADED</div>
+                  </div>
                 </div>
                 <div className="game-info">
                   <div className="g-id">

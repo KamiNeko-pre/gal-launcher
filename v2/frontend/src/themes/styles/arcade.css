@@ -108,7 +108,7 @@
 [data-theme="arcade"] .hud{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:12px;flex-wrap:wrap}
 [data-theme="arcade"] .hud-search{flex:1;max-width:360px;display:flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid rgba(92,243,255,.4);background:rgba(0,0,0,.4);font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace}
 [data-theme="arcade"] .hud-search i{color:var(--green);font-style:normal;font-size:16px}
-[data-theme="arcade"] .hud-search input{flex:1;background:transparent;border:none;outline:none;font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:17px;color:var(--paper)}
+[data-theme="arcade"] .hud-search input{flex:1;background:transparent;border:none;outline:none;font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif;font-size:14px;color:var(--paper)}
 [data-theme="arcade"] .hud-search input::placeholder{color:rgba(246,240,255,.4)}
 [data-theme="arcade"] .hud-search .cur{color:var(--green);animation:ac-blink 1s steps(2) infinite}
 [data-theme="arcade"] .hud-stat{display:flex;gap:14px;font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:18px;color:var(--paper)}
@@ -130,7 +130,7 @@
 
 [data-theme="arcade"] .g-id{font-family:"Press Start 2P","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:9px;color:var(--cyan);letter-spacing:.1em;margin-bottom:14px;text-shadow:0 0 12px rgba(92,243,255,.6)}
 [data-theme="arcade"] .game-info{min-width:0}
-[data-theme="arcade"] .game-info h1{font-family:"Space Grotesk","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-weight:700;font-size:clamp(28px,3vw,48px);line-height:.98;letter-spacing:-.02em;color:var(--paper);text-shadow:-2px 0 var(--pink),2px 0 var(--cyan);margin-bottom:16px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+[data-theme="arcade"] .game-info h1{font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif;font-weight:700;font-size:clamp(28px,3vw,48px);line-height:1.12;padding-bottom:.06em;letter-spacing:-.01em;color:var(--paper);text-shadow:-2px 0 var(--pink),2px 0 var(--cyan);margin-bottom:16px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 [data-theme="arcade"] .game-info h1 .blink{color:var(--green);animation:ac-blink 1s steps(2) infinite}
 [data-theme="arcade"] .rpg{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:480px;margin-bottom:14px}
 [data-theme="arcade"] .rpg > div{font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:15px}
@@ -138,7 +138,7 @@
 [data-theme="arcade"] .rpg b{display:block;height:8px;border:1px solid var(--cyan);background:rgba(0,0,0,.4);position:relative;margin-bottom:2px}
 [data-theme="arcade"] .rpg b::after{content:"";position:absolute;inset:0;width:var(--p);background:linear-gradient(90deg,var(--green),var(--cyan));box-shadow:0 0 12px var(--cyan)}
 [data-theme="arcade"] .rpg i{font-style:normal;color:var(--cyan)}
-[data-theme="arcade"] .blurb{font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:18px;line-height:1.45;color:var(--paper);max-width:520px;border-left:3px solid var(--pink);padding-left:12px;margin-bottom:18px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+[data-theme="arcade"] .blurb{font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif;font-size:14.5px;line-height:1.58;color:var(--paper);max-width:520px;border-left:3px solid var(--pink);padding-left:12px;margin-bottom:18px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
 [data-theme="arcade"] .action-row{display:flex;align-items:flex-end;gap:14px}
 [data-theme="arcade"] .coin{
@@ -204,7 +204,7 @@
 [data-theme="arcade"] .cat-card:hover .cat-art{border-color:var(--cyan);filter:none}
 [data-theme="arcade"] .cat-card.on .cat-art{border-color:var(--pink);box-shadow:0 0 16px rgba(255,45,140,.6);filter:none}
 [data-theme="arcade"] .cat-empty{position:absolute;inset:0;display:grid;place-items:center;font-family:"Press Start 2P","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:6px;color:rgba(246,240,255,.4)}
-[data-theme="arcade"] .cat-card strong{font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:14px;font-weight:400;color:var(--paper);line-height:1.1;text-align:center;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+[data-theme="arcade"] .cat-card strong{font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif;font-size:13px;font-weight:500;color:var(--paper);line-height:1.22;text-align:center;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 [data-theme="arcade"] .cat-empty-state{flex:1;display:grid;place-items:center;font-family:"Press Start 2P","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:10px;color:rgba(246,240,255,.4);letter-spacing:.1em}
 
 [data-theme="arcade"] .cartridge-bay{
@@ -223,7 +223,7 @@
   box-shadow:0 4px 8px rgba(0,0,0,.6),inset 0 2px 0 rgba(255,255,255,.08);
   filter:saturate(.85) brightness(.8);transition:transform .15s,filter .15s,border-color .15s;
 }
-[data-theme="arcade"] .cart span{display:block;text-align:center;font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:14px;color:rgba(246,240,255,.55);margin-top:3px}
+[data-theme="arcade"] .cart span{display:block;text-align:center;font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif;font-size:12px;color:rgba(246,240,255,.68);margin-top:4px}
 [data-theme="arcade"] .cart:hover .cart-cv{filter:saturate(1) brightness(1);border-color:var(--cyan);transform:translateY(-4px)}
 [data-theme="arcade"] .cart.on .cart-cv{filter:saturate(1.1) brightness(1.05);border-color:var(--pink);box-shadow:0 0 0 1px var(--pink),0 0 20px rgba(255,45,140,.6),0 6px 12px rgba(0,0,0,.6);transform:translateY(-6px)}
 [data-theme="arcade"] .cart.on span{color:var(--pink)}
@@ -232,14 +232,19 @@
 /* ---- SideSheet : 街机霓虹暗屏风 ---- */
 [data-theme="arcade"] .side-sheet{
   --sheet-ui-font:"Space Grotesk","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --sheet-unit-font:var(--sheet-ui-font);
   --sheet-display-num-font:"Space Grotesk",sans-serif;
-  --sheet-display-num-style:italic;
+  --sheet-display-num-style:normal;
   --sheet-display-num-weight:700;
-  --sheet-display-num-size:30px;
+  --sheet-display-num-size:2.125rem;
   --sheet-display-num-tracking:-0.02em;
+  --sheet-rating-num-size:1.25rem;
   --sheet-num-color:var(--cyan);
-  --sheet-divider:rgba(92,243,255,.18);
-  --sheet-note-bg:rgba(92,243,255,.06);
+  --sheet-divider:rgba(92,243,255,.16);
+  --sheet-tint-bg:rgba(92,243,255,.06);
+  --sheet-chip-bg:rgba(92,243,255,.09);
+  --sheet-chip-hover-bg:rgba(92,243,255,.22);
+  --sheet-note-rule:color-mix(in oklab,var(--cyan) 65%,transparent);
   background:linear-gradient(165deg,#13162099,#070a14ee);backdrop-filter:blur(16px);border-left:2px solid var(--cyan);font-family:var(--sheet-ui-font);
 }
 [data-theme="arcade"] .side-sheet,
@@ -247,8 +252,8 @@
 [data-theme="arcade"] .side-sheet .sheet-close{color:var(--cyan);border-color:rgba(92,243,255,.4)}
 [data-theme="arcade"] .side-sheet .sheet-close:hover{background:var(--cyan);color:var(--bg)}
 [data-theme="arcade"] .side-sheet .sheet-kicker{font-family:"Press Start 2P","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:8px;color:var(--yellow);letter-spacing:.1em}
-[data-theme="arcade"] .side-sheet h1{font-family:"Space Grotesk","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-weight:700;color:var(--paper)}
-[data-theme="arcade"] .side-sheet .sheet-original{font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:16px;color:var(--cyan)}
+[data-theme="arcade"] .side-sheet h1{font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif;font-weight:700;color:var(--paper)}
+[data-theme="arcade"] .side-sheet .sheet-original{font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif;font-size:14px;color:var(--cyan)}
 [data-theme="arcade"] .side-sheet .status-pill{font-family:"VT323","Cascadia Mono",Consolas,"Microsoft YaHei UI",monospace;font-size:15px;border-color:var(--cyan);color:var(--cyan)}
 [data-theme="arcade"] .side-sheet .status-pill.active{background:var(--pink);border-color:var(--pink);color:var(--bg)}
 [data-theme="arcade"] .side-sheet .status-pill.done{background:var(--green);border-color:var(--green);color:var(--bg)}
@@ -257,14 +262,19 @@
 [data-theme="arcade"] .side-sheet .toolbar-btn:hover{background:var(--cyan);color:var(--bg)}
 [data-theme="arcade"] .side-sheet .toolbar-btn.danger{border-color:var(--pink);color:var(--pink)}
 [data-theme="arcade"] .side-sheet .toolbar-btn.danger:hover{background:var(--pink);color:var(--bg)}
+[data-theme="arcade"] .side-sheet .playtime-hero .playtime-label{color:var(--paper)}
 [data-theme="arcade"] .side-sheet .playtime-hero .playtime-num,
 [data-theme="arcade"] .side-sheet .personal-review-num{color:var(--cyan)}
-[data-theme="arcade"] .side-sheet .playtime-details div strong,
+[data-theme="arcade"] .side-sheet .playtime-details dd,
 [data-theme="arcade"] .side-sheet .bgm-rating-row strong{font-family:var(--sheet-ui-font);color:var(--paper)}
-[data-theme="arcade"] .side-sheet .playtime-hero .playtime-label,
-[data-theme="arcade"] .side-sheet .playtime-details div span,
+[data-theme="arcade"] .side-sheet .playtime-details dt,
 [data-theme="arcade"] .side-sheet .personal-review-label,
 [data-theme="arcade"] .side-sheet .bgm-rating-row span{color:var(--yellow)}
+[data-theme="arcade"] .side-sheet .playtime-adjust-open{color:rgba(246,240,255,.68)}
+[data-theme="arcade"] .side-sheet .playtime-adjust-open:hover:not(:disabled){background:rgba(92,243,255,.12);color:var(--cyan)}
+[data-theme="arcade"] .side-sheet .playtime-quick-row .soft-button{color:rgba(246,240,255,.82)}
+[data-theme="arcade"] .side-sheet .playtime-quick-row .soft-button:hover:not(:disabled){color:var(--paper)}
+[data-theme="arcade"] .side-sheet .playtime-adjust .playtime-adjust-save{background:var(--pink);border-color:var(--pink);color:var(--bg)}
 [data-theme="arcade"] .side-sheet .playtime-hero .playtime-unit,
 [data-theme="arcade"] .side-sheet .personal-review-denom,
 [data-theme="arcade"] .side-sheet .personal-review-empty{color:rgba(246,240,255,.62)}
@@ -361,4 +371,44 @@
 }
 [data-theme="arcade"] .cart-cv{
   width:62px;
+}
+
+/* Adaptive edge-to-edge arcade poster: zero crop, zero blur/black bars */
+[data-theme="arcade"] .game-view{
+  grid-template-columns:minmax(0, 56%) minmax(0, 44%);
+}
+[data-theme="arcade"] .poster-slot{
+  width:100%;
+  min-width:0;
+  container-type:inline-size;
+  display:grid;
+  place-items:center;
+  align-self:center;
+}
+[data-theme="arcade"] .poster{
+  --hero-max-h:clamp(220px, 44dvh, 400px);
+  width:min(100cqi, calc(var(--hero-max-h) * var(--hero-ratio, 1.7778)));
+  height:auto;
+  max-width:100%;
+  max-height:none;
+  aspect-ratio:var(--hero-ratio, 1.7778);
+  background:transparent;
+  overflow:clip;
+}
+[data-theme="arcade"] .poster.is-empty{
+  width:100%;
+  aspect-ratio:16 / 9;
+  background:#000;
+}
+[data-theme="arcade"] .poster::before{
+  content:none;
+}
+[data-theme="arcade"] .poster img{
+  display:block;
+  position:relative;
+  z-index:1;
+  width:100%;
+  height:100%;
+  object-fit:contain;
+  background:transparent;
 }

@@ -120,43 +120,67 @@ func (o *Orchestrator) phase2Timeout() time.Duration {
 func coverSourcePriority(source string) float64 {
 	lower := strings.ToLower(source)
 	switch {
-	case lower == "steamgriddb" || strings.Contains(lower, "steamgriddb hero"):
-		return 96
-	case strings.Contains(lower, "steamgriddb"):
-		return 88
-	case lower == "steam" || strings.Contains(lower, "steam hero"):
-		return 92
 	case strings.Contains(lower, "igdb 原画"):
-		return 90
+		return 94
 	case strings.Contains(lower, "官网") || strings.Contains(lower, "official"):
-		return 86
+		return 92
 	case strings.Contains(lower, "月幕") || strings.Contains(lower, "ymgal"):
-		return 80
+		return 88
 	case strings.Contains(lower, "cngal"):
-		return 78
+		return 86
 	case strings.Contains(lower, "官方图搜") || strings.Contains(lower, "聚合网关"):
-		return 70
+		return 76
 	case strings.Contains(lower, "dlsite"):
-		return 64
+		return 74
+	case lower == "steamgriddb" || strings.Contains(lower, "steamgriddb hero"):
+		return 68
+	case strings.Contains(lower, "steamgriddb"):
+		return 66
+	case lower == "steam" || strings.Contains(lower, "steam hero"):
+		return 68
 	case strings.Contains(lower, "2dfan"):
-		return 52
+		return 56
 	case strings.Contains(lower, "量子") || strings.Contains(lower, "lzacg"):
-		return 46
+		return 50
 	case strings.Contains(lower, "本地") || strings.Contains(lower, "当前横版图"):
-		return 40
+		return 44
 	case strings.Contains(lower, "steam 截图") || strings.Contains(lower, "igdb 截图"):
-		return 34
+		return 38
 	case strings.Contains(lower, "vndb"):
-		return 28
+		return 34
 	case strings.Contains(lower, "bangumi"):
-		return 26
+		return 30
 	default:
 		return 0
 	}
 }
 
+func candidateAspectAdjustment(width, height int) float64 {
+	if width <= 0 || height <= 0 {
+		return 0
+	}
+	ratio := float64(width) / float64(height)
+	switch {
+	case ratio >= 1.45 && ratio <= 1.95:
+		return 45
+	case (ratio >= 1.25 && ratio < 1.45) || (ratio > 1.95 && ratio <= 2.25):
+		return 25
+	case ratio > 2.25:
+		return -45
+	default:
+		return 0
+	}
+}
+
+func candidateRankScore(c domain.CoverCandidate) float64 {
+	return c.Score + coverSourcePriority(c.Source) + candidateAspectAdjustment(c.Width, c.Height)
+}
+
 func isCleanArtworkCandidate(c domain.CoverCandidate) bool {
 	if c.Width < 1000 || c.Score < 150 {
+		return false
+	}
+	if c.Height > 0 && float64(c.Width)/float64(c.Height) > 2.25 {
 		return false
 	}
 	lower := strings.ToLower(c.Source)
@@ -170,7 +194,7 @@ func mergeCoverCandidates(groups ...[]domain.CoverCandidate) []domain.CoverCandi
 			if c.Path == "" {
 				continue
 			}
-			if prev, ok := byPath[c.Path]; !ok || c.Score+coverSourcePriority(c.Source) > prev.Score+coverSourcePriority(prev.Source) {
+			if prev, ok := byPath[c.Path]; !ok || candidateRankScore(c) > candidateRankScore(prev) {
 				byPath[c.Path] = c
 			}
 		}
@@ -180,8 +204,8 @@ func mergeCoverCandidates(groups ...[]domain.CoverCandidate) []domain.CoverCandi
 		out = append(out, c)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		li := out[i].Score + coverSourcePriority(out[i].Source)
-		lj := out[j].Score + coverSourcePriority(out[j].Source)
+		li := candidateRankScore(out[i])
+		lj := candidateRankScore(out[j])
 		if li != lj {
 			return li > lj
 		}

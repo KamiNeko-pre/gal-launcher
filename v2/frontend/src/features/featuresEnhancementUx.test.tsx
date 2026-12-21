@@ -87,7 +87,8 @@ describe("i3 one-click enhancement loops & UX fixes (B3/B7/B8)", () => {
 
   it("DetailSheet asks for existing exe path first, never downloads unasked, and asks download confirmation before installing LE/Magpie/LunaTranslator", async () => {
     const api = createPreviewLauncherApi([{ ...sampleGame }]);
-    vi.spyOn(api.integration, "getEnhancementTools").mockResolvedValue(notInstalledTools);
+    const toolsState = notInstalledTools.map((t) => ({ ...t }));
+    vi.spyOn(api.integration, "getEnhancementTools").mockImplementation(async () => toolsState.map((t) => ({ ...t })));
     const pickSpy = vi.spyOn(api.import, "pickLaunchFile").mockResolvedValueOnce({
       title: "LEProc",
       executablePath: "C:\\Existing\\LE\\LEProc.exe",
@@ -101,11 +102,14 @@ describe("i3 one-click enhancement loops & UX fixes (B3/B7/B8)", () => {
     });
     const installSpy = vi
       .spyOn(api.integration, "installEnhancementTool")
-      .mockImplementationOnce(async () => ({
-        ...notInstalledTools[1],
-        status: "available",
-        executablePath: "D:\\Tools\\Magpie\\Magpie.exe"
-      }))
+      .mockImplementationOnce(async () => {
+        toolsState[1] = {
+          ...toolsState[1],
+          status: "available",
+          executablePath: "D:\\Tools\\Magpie\\Magpie.exe"
+        };
+        return { ...toolsState[1] };
+      })
       .mockRejectedValueOnce(new Error("镜像下载超时 1"))
       .mockRejectedValueOnce(new Error("镜像校验失败 2"))
       .mockImplementationOnce(async () => ({
@@ -162,9 +166,43 @@ describe("i3 one-click enhancement loops & UX fixes (B3/B7/B8)", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认在线下载安装" }));
     await waitFor(() => {
       expect(installSpy).toHaveBeenCalledWith("magpie", undefined);
-      expect(useLibraryStore.getState().gamesById[sampleGame.id].magpieEnabled).toBe(true);
+      expect(screen.getByRole("dialog", { name: "选择超分方案" })).toBeInTheDocument();
     });
-    expect(useUiStore.getState().toastNotice).toMatch(/已下载安装并启用超分/);
+    expect(useLibraryStore.getState().gamesById[sampleGame.id].magpieEnabled).not.toBe(true);
+
+    // Choose "高清" preset in the standalone modal -> enables Magpie with "quality"
+    fireEvent.click(screen.getByRole("radio", { name: /高清/ }));
+    fireEvent.click(screen.getByRole("button", { name: "启用超分" }));
+    await waitFor(() => {
+      const updated = useLibraryStore.getState().gamesById[sampleGame.id];
+      expect(updated.magpieEnabled).toBe(true);
+      expect(updated.magpiePresetId).toBe("quality");
+    });
+    expect(useUiStore.getState().toastNotice).toMatch(/已下载安装并启用超分（高清）/);
+
+    // Split button shows active preset and allows switching via caret without toggling off
+    expect(screen.getByRole("button", { name: "超分 · 高清" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "切换超分方案" }));
+    expect(await screen.findByRole("dialog", { name: "切换超分方案" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /^4K/ }));
+    fireEvent.click(screen.getByRole("button", { name: "应用方案" }));
+    await waitFor(() => {
+      expect(useLibraryStore.getState().gamesById[sampleGame.id].magpiePresetId).toBe("fourK");
+      expect(screen.getByRole("button", { name: "超分 · 4K" })).toBeInTheDocument();
+    });
+
+    // Turning Magpie off preserves chosen preset; clicking 一键超分 again directly reuses it without re-opening the modal
+    fireEvent.click(screen.getByRole("button", { name: "超分 · 4K" }));
+    await waitFor(() => {
+      expect(useLibraryStore.getState().gamesById[sampleGame.id].magpieEnabled).toBe(false);
+      expect(useLibraryStore.getState().gamesById[sampleGame.id].magpiePresetId).toBe("fourK");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "一键超分" }));
+    await waitFor(() => {
+      expect(useLibraryStore.getState().gamesById[sampleGame.id].magpieEnabled).toBe(true);
+      expect(useLibraryStore.getState().gamesById[sampleGame.id].magpiePresetId).toBe("fourK");
+    });
+    expect(screen.queryByRole("dialog", { name: "选择超分方案" })).toBeNull();
 
     // 3. Turn LE off, ask existing -> choose download -> simulate repeated download failure -> retry failure keeps notice visible with NEW details
     fireEvent.click(screen.getByRole("button", { name: "已启用转区" }));

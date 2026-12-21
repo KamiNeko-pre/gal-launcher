@@ -244,10 +244,12 @@ describe("Wave 2 P1 frontend modules", () => {
       expect(useFilterStore.getState().selectedId).toBe("g2");
     });
 
-    // Switch to g1: +30m quick adjustment, Luna launch/export, pin save, restore w/ empty preRestoreBackup, archive game
+    // Switch to g1: open adjustment panel -> +30m quick adjustment, Luna launch/export, pin save, restore w/ empty preRestoreBackup, archive game
     act(() => useFilterStore.getState().setSelectedId("g1"));
     rerender(<DetailSheet />);
 
+    expect(screen.queryByRole("button", { name: "+30m" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "手动修正时长" }));
     fireEvent.click(screen.getByRole("button", { name: "+30m" }));
     await waitFor(() => expect(adjSpy).toHaveBeenCalledWith({ gameId: "g1", targetSeconds: 5400 }));
 

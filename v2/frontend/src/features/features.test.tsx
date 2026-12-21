@@ -55,15 +55,14 @@ describe("i5 features: detail-sheet, playtime adjustment, bulk-import & drop iso
   it("saves only baseline-diff changed fields and preserves concurrent edits & bgmScore", async () => {
     const api = createPreviewLauncherApi([{ ...baseGame }]);
     const patchSpy = vi.spyOn(api.library, "patchGame");
-    const presetSpy = vi.spyOn(api.integration, "getMagpiePresets");
     setLauncherApi(api);
     await useLibraryStore.getState().hydrate(api);
     useUiStore.getState().openEditor("g1");
 
     render(<GameEditorModal />);
-    await waitFor(() => expect(presetSpy).toHaveBeenCalled());
 
-    const devInput = screen.getByLabelText("会社");
+    const devInput = await screen.findByLabelText("会社");
+    expect(screen.queryByLabelText("Magpie 画质方案")).toBeNull();
     fireEvent.change(devInput, { target: { value: "Studio B" } });
 
     // Simulate concurrent backend + store update to title & bgmScore while editor is open

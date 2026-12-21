@@ -306,7 +306,7 @@ describe("three pillars: R18 privacy, rich save discovery, and bulk-import folde
     expect(sideSheetCss).toContain(".sheet-enhancement-actions > .enhancement-quick:last-child:nth-child(odd)");
     expect(sideSheetCss).toContain(".side-sheet .playtime-quick-row .soft-button");
     expect(sideSheetCss).toContain("--sheet-display-num-font:");
-    expect(sideSheetCss).toContain("--sheet-display-num-style: italic;");
+    expect(sideSheetCss).toContain("--sheet-display-num-style: normal;");
 
     for (const css of [atelierCss, auroraCss, editorialCss]) {
       expect(css).toContain(".side-sheet .sheet-enhancement{");
@@ -316,8 +316,9 @@ describe("three pillars: R18 privacy, rich save discovery, and bulk-import folde
     }
     for (const css of [atelierCss, auroraCss, editorialCss, monoluxCss, arcadeCss]) {
       expect(css).toContain("--sheet-display-num-font:");
-      expect(css).toContain("--sheet-display-num-style:italic");
+      expect(css).toContain("--sheet-display-num-style:normal");
     }
+    expect(atelierCss).toContain('--sheet-display-num-font:"Caveat","STKaiti","KaiTi",cursive');
     expect(atelierCss).toContain("clip-path: inset(0);");
   });
 });

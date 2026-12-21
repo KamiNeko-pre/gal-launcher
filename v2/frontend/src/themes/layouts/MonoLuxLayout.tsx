@@ -7,6 +7,7 @@ import type { ThemeViewProps } from "../contract";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
+import { useNaturalAspectRatio } from "../useNaturalAspectRatio";
 
 export function MonoLuxLayout({ view }: { view: ThemeViewProps }) {
   const {
@@ -58,6 +59,7 @@ export function MonoLuxLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
+  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
 
   const list = viewMode === "collection" ? collectionGames : filteredGames;
   const idx = selected ? list.findIndex((g) => g.id === selected.id) : -1;
@@ -226,8 +228,26 @@ export function MonoLuxLayout({ view }: { view: ThemeViewProps }) {
             )}
 
             <figure className="frame focus">
-              <div className="art" style={selectedImage ? { backgroundImage: `url("${selectedImage}")` } : undefined}>
-                {!selectedImage && <div className="art-empty">N&deg; {String(no).padStart(3, "0")}</div>}
+              <div
+                className={selectedImage ? "art has-image" : "art is-empty"}
+                style={selectedImage ? heroFrame.ratioStyle : undefined}
+              >
+                {selectedImage ? (
+                  <img
+                    ref={heroFrame.imgRef}
+                    className="art-img"
+                    src={selectedImage}
+                    style={heroFrame.imgStyle}
+                    alt=""
+                    loading="eager"
+                    fetchPriority="high"
+                    draggable={false}
+                    decoding="async"
+                    onLoad={heroFrame.onLoad}
+                  />
+                ) : (
+                  <div className="art-empty">N&deg; {String(no).padStart(3, "0")}</div>
+                )}
               </div>
               <figcaption className="plaque">
                 <span className="no">N&deg; {String(no).padStart(3, "0")}</span>

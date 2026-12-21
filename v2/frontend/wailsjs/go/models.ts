@@ -1249,6 +1249,9 @@ export namespace domain {
 	    workingDirectory?: string;
 	    coverPath?: string;
 	    backgroundPath?: string;
+	    heroFit?: string;
+	    heroFocalX?: number;
+	    heroFocalY?: number;
 	    status?: string;
 	    archived?: boolean;
 	    archivedInstallPath?: string;
@@ -1321,6 +1324,9 @@ export namespace domain {
 	        this.workingDirectory = source["workingDirectory"];
 	        this.coverPath = source["coverPath"];
 	        this.backgroundPath = source["backgroundPath"];
+	        this.heroFit = source["heroFit"];
+	        this.heroFocalX = source["heroFocalX"];
+	        this.heroFocalY = source["heroFocalY"];
 	        this.status = source["status"];
 	        this.archived = source["archived"];
 	        this.archivedInstallPath = source["archivedInstallPath"];
@@ -1820,6 +1826,9 @@ export namespace domain {
 	    workingDirectory: string;
 	    coverPath: string;
 	    backgroundPath: string;
+	    heroFit?: string;
+	    heroFocalX?: number;
+	    heroFocalY?: number;
 	    status: string;
 	    archived?: boolean;
 	    archivedInstallPath?: string;
@@ -1903,6 +1912,9 @@ export namespace domain {
 	        this.workingDirectory = source["workingDirectory"];
 	        this.coverPath = source["coverPath"];
 	        this.backgroundPath = source["backgroundPath"];
+	        this.heroFit = source["heroFit"];
+	        this.heroFocalX = source["heroFocalX"];
+	        this.heroFocalY = source["heroFocalY"];
 	        this.status = source["status"];
 	        this.archived = source["archived"];
 	        this.archivedInstallPath = source["archivedInstallPath"];

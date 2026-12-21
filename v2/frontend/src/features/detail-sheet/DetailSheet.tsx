@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   BookOpen,
+  ChevronDown,
   Edit3,
   Eye,
   EyeOff,
@@ -27,7 +28,7 @@ import {
 } from "../../domain/gameUtils";
 import { displayPlaySeconds, formatPlayTime, getRecentTwoWeeksSeconds } from "../../domain/playTime";
 import { isGameNsfw, resolveEffectiveNsfwMode } from "../../domain/nsfw";
-import type { EnhancementToolId, GamePatch, GameStatus, TranslatorToolSettings } from "../../domain/types";
+import type { EnhancementToolId, GamePatch, GameStatus, MagpiePresetId, MagpiePresetOption, TranslatorToolSettings } from "../../domain/types";
 import { useFilterStore } from "../../stores/filterStore";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useSessionStore } from "../../stores/sessionStore";
@@ -35,6 +36,14 @@ import { useTaskStore } from "../../stores/taskStore";
 import { useUiStore } from "../../stores/uiStore";
 import { formatEnhancementProgress } from "../settings/EnhancementToolsSection";
 import { DetailSheetMetadataSection } from "./DetailSheetMetadataSection";
+import {
+  FALLBACK_MAGPIE_PRESETS,
+  MagpiePresetModal,
+  isMagpiePresetId,
+  readLastMagpiePreset,
+  rememberLastMagpiePreset,
+  resolveMagpiePresetLabel
+} from "./MagpiePresetModal";
 import { PersonalReviewBlock } from "./PersonalReviewBlock";
 import { PlayTimeAdjustmentForm } from "./PlayTimeAdjustmentForm";
 import "./SideSheet.css";
@@ -80,11 +89,36 @@ export function DetailSheet() {
   const [bindingLaunchFile, setBindingLaunchFile] = useState(false);
   const [installingTool, setInstallingTool] = useState<EnhancementToolId | null>(null);
   const [pendingToolSetup, setPendingToolSetup] = useState<PendingToolSetup | null>(null);
+  const [magpiePresets, setMagpiePresets] = useState<MagpiePresetOption[]>([]);
+  const [magpiePresetModal, setMagpiePresetModal] = useState<{
+    mode: "enable" | "change";
+    verb: "enabled" | "bound" | "installed";
+  } | null>(null);
+  const [magpiePresetSaving, setMagpiePresetSaving] = useState(false);
 
   useEffect(() => {
     setDeletePending(false);
     setPendingToolSetup(null);
+    setMagpiePresetModal(null);
   }, [rawGame?.id]);
+
+  useEffect(() => {
+    if (!isOpen || magpiePresets.length > 0) return;
+    let active = true;
+    void getLauncherApi()
+      .integration.getMagpiePresets()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setMagpiePresets(list);
+        }
+      })
+      .catch((error) => {
+        console.warn("[detail] getMagpiePresets failed", normalizeApiError(error).message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, magpiePresets.length]);
 
   const game = rawGame
     ? activeSession
@@ -152,17 +186,24 @@ export function DetailSheet() {
     if (!game) return;
     const api = getLauncherApi();
     if (toolId === "magpie") {
+      if (!isMagpiePresetId(game.magpiePresetId)) {
+        setMagpiePresetModal({ mode: "enable", verb });
+        return;
+      }
+      const presetId = game.magpiePresetId;
+      const presetLabel = resolveMagpiePresetLabel(presetId, magpiePresets);
       await patchGame(game.id, {
         mode: "system",
         magpieEnabled: true,
-        magpiePresetId: game.magpiePresetId || "balanced"
+        magpiePresetId: presetId
       });
+      rememberLastMagpiePreset(presetId);
       showToast(
         verb === "installed"
-          ? "已下载安装并启用超分"
+          ? `已下载安装并启用超分（${presetLabel}）`
           : verb === "bound"
-            ? "已绑定已有 Magpie 并启用超分"
-            : "已启用超分"
+            ? `已绑定已有 Magpie 并启用超分（${presetLabel}）`
+            : `已启用超分（${presetLabel}）`
       );
       return;
     }
@@ -400,7 +441,7 @@ export function DetailSheet() {
           await patchGame(game.id, {
             mode: "system",
             magpieEnabled: false,
-            magpiePresetId: game.magpiePresetId || "balanced"
+            ...(isMagpiePresetId(game.magpiePresetId) ? { magpiePresetId: game.magpiePresetId } : {})
           });
           showToast("已关闭超分");
         } else {
@@ -532,6 +573,41 @@ export function DetailSheet() {
     }
   }
 
+  async function handleConfirmMagpiePreset(presetId: MagpiePresetId) {
+    if (!game || !magpiePresetModal || magpiePresetSaving) return;
+    const { mode, verb } = magpiePresetModal;
+    setMagpiePresetSaving(true);
+    try {
+      await patchGame(game.id, {
+        mode: "system",
+        magpieEnabled: true,
+        magpiePresetId: presetId
+      });
+      rememberLastMagpiePreset(presetId);
+      setMagpiePresetModal(null);
+      const presetLabel = resolveMagpiePresetLabel(presetId, magpiePresets);
+      if (mode === "change") {
+        showToast(`已切换超分方案：${presetLabel}`);
+      } else if (verb === "installed") {
+        showToast(`已下载安装并启用超分（${presetLabel}）`);
+      } else if (verb === "bound") {
+        showToast(`已绑定已有 Magpie 并启用超分（${presetLabel}）`);
+      } else {
+        showToast(`已启用超分（${presetLabel}）`);
+      }
+    } catch (error) {
+      pushErrorNotice({
+        title: mode === "change" ? "切换超分方案失败" : "启用超分失败",
+        guidance: "请稍后重试。",
+        details: normalizeApiError(error).message,
+        actionLabel: "重试",
+        onRecover: () => handleConfirmMagpiePreset(presetId)
+      });
+    } finally {
+      setMagpiePresetSaving(false);
+    }
+  }
+
   async function handleDeleteConfirm() {
     if (!game) return;
     if (!deletePending) {
@@ -592,6 +668,16 @@ export function DetailSheet() {
       setBlurBusy(false);
     }
   }
+
+  const activeMagpiePresetId: MagpiePresetId | undefined = isMagpiePresetId(game?.magpiePresetId)
+    ? game.magpiePresetId
+    : undefined;
+  const activeMagpieLabel = resolveMagpiePresetLabel(activeMagpiePresetId, magpiePresets);
+  const lastUsedMagpiePresetId = readLastMagpiePreset();
+  const modalInitialMagpiePresetId: MagpiePresetId =
+    magpiePresetModal?.mode === "change"
+      ? activeMagpiePresetId || "balanced"
+      : activeMagpiePresetId || lastUsedMagpiePresetId || "balanced";
 
   const activeToolId = installingTool || (isEnhancementBusy ? enhancementProgress?.toolId ?? null : null);
   const toolBusy = installingTool !== null || isEnhancementBusy;
@@ -676,16 +762,42 @@ export function DetailSheet() {
                       : "一键转区"}
                 </span>
               </button>
-              <button type="button" className={`enhancement-quick ${game.magpieEnabled ? "enabled" : ""}`} disabled={toolBusy} aria-pressed={game.magpieEnabled === true} onClick={() => void handleToggleEnhancement("magpie")}>
-                <Sparkles size={16} />
-                <span>
-                  {activeToolId === "magpie"
-                    ? "安装超分工具中…"
-                    : game.magpieEnabled
-                      ? "已启用超分"
-                      : "一键超分"}
-                </span>
-              </button>
+              {game.magpieEnabled && activeToolId !== "magpie" ? (
+                <div className="enhancement-split enabled">
+                  <button
+                    type="button"
+                    className="enhancement-quick enhancement-split-main enabled"
+                    disabled={toolBusy}
+                    aria-pressed={true}
+                    title={`当前超分方案：${activeMagpieLabel}（点击关闭超分）`}
+                    onClick={() => void handleToggleEnhancement("magpie")}
+                  >
+                    <Sparkles size={15} aria-hidden="true" />
+                    <span>超分 · {activeMagpieLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="enhancement-quick enhancement-split-caret enabled"
+                    disabled={toolBusy}
+                    aria-label="切换超分方案"
+                    title="切换超分方案"
+                    onClick={() => setMagpiePresetModal({ mode: "change", verb: "enabled" })}
+                  >
+                    <ChevronDown size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={`enhancement-quick ${game.magpieEnabled ? "enabled" : ""}`}
+                  disabled={toolBusy}
+                  aria-pressed={game.magpieEnabled === true}
+                  onClick={() => void handleToggleEnhancement("magpie")}
+                >
+                  <Sparkles size={16} aria-hidden="true" />
+                  <span>{activeToolId === "magpie" ? "安装超分工具中…" : "一键超分"}</span>
+                </button>
+              )}
               <button type="button" className="enhancement-quick" disabled={lunaBusy || toolBusy} onClick={() => void handleLaunchLuna()}>
                 <Subtitles size={16} />
                 <span>
@@ -821,7 +933,7 @@ export function DetailSheet() {
             </div>
           )}
 
-          <div className="sheet-section playtime-card">
+          <article className="sheet-section playtime-card">
             <PlayTimeAdjustmentForm
               game={game}
               totalSeconds={totalSeconds}
@@ -829,16 +941,28 @@ export function DetailSheet() {
               monitoringState={activeSession?.monitoringState || game.currentSessionMonitoringState}
               frozenReason={activeSession?.reason}
             />
-            <div className={`playtime-details ${(game.steamPlaySeconds ?? 0) > 0 ? "has-steam" : ""}`}>
-              <div><span>最近 2 周</span><strong>{formatPlayTime(recentTwoWeeks)}</strong></div>
-              <div><span>启动次数</span><strong>{game.playCount ?? 0} 次</strong></div>
-              <div><span>上次游玩</span><strong>{formatDate(game.lastPlayedAt)}</strong></div>
+            <dl className={`playtime-details ${(game.steamPlaySeconds ?? 0) > 0 ? "has-steam" : ""}`}>
+              <div className="playtime-stat">
+                <dt>最近 2 周</dt>
+                <dd>{formatPlayTime(recentTwoWeeks)}</dd>
+              </div>
+              <div className="playtime-stat">
+                <dt>启动次数</dt>
+                <dd>{game.playCount ?? 0} 次</dd>
+              </div>
+              <div className="playtime-stat">
+                <dt>上次游玩</dt>
+                <dd>{formatDate(game.lastPlayedAt)}</dd>
+              </div>
               {(game.steamPlaySeconds ?? 0) > 0 && (
-                <div><span>Steam 累计</span><strong>{formatPlayTime(game.steamPlaySeconds)}</strong></div>
+                <div className="playtime-stat">
+                  <dt>Steam 累计</dt>
+                  <dd>{formatPlayTime(game.steamPlaySeconds)}</dd>
+                </div>
               )}
-            </div>
+            </dl>
             <PersonalReviewBlock game={game} />
-            <div className="bgm-rating-row">
+            <footer className="bgm-rating-row">
               <div className="bgm-rating-meta">
                 <span>Bangumi</span>
                 <strong>{formatBgmRating(game, { busy: ratingBusy })}</strong>
@@ -846,19 +970,33 @@ export function DetailSheet() {
               <div className="bgm-rating-actions">
                 {(game.bgmRatingStatus !== "success" || !game.bgmScore) && (
                   <button type="button" className="text-button" disabled={ratingBusy} onClick={() => void handleRetryBgm()}>
-                    <RefreshCw size={12} /> {ratingBusy ? "查询中…" : game.bgmRatingCheckedAt || game.bgmRatingStatus ? "重新查询" : "立即查询"}
+                    <RefreshCw size={12} aria-hidden="true" />
+                    <span>{ratingBusy ? "查询中…" : game.bgmRatingCheckedAt || game.bgmRatingStatus ? "重新查询" : "立即查询"}</span>
                   </button>
                 )}
                 <button type="button" className="text-button" onClick={() => void handleOpenBgm()}>在 Bangumi 查看</button>
               </div>
-            </div>
-          </div>
+            </footer>
+          </article>
 
           <DetailSheetMetadataSection
             key={game.id}
             game={game}
             onChangeLaunchFile={!game.archived ? () => void handleBindLaunchFile() : undefined}
             changingLaunchFile={bindingLaunchFile}
+          />
+
+          <MagpiePresetModal
+            open={Boolean(magpiePresetModal)}
+            mode={magpiePresetModal?.mode ?? "enable"}
+            gameTitle={shownTitle}
+            presets={magpiePresets.length > 0 ? magpiePresets : FALLBACK_MAGPIE_PRESETS}
+            initialPresetId={modalInitialMagpiePresetId}
+            currentPresetId={activeMagpiePresetId}
+            lastUsedPresetId={lastUsedMagpiePresetId}
+            saving={magpiePresetSaving}
+            onConfirm={handleConfirmMagpiePreset}
+            onClose={() => setMagpiePresetModal(null)}
           />
         </>
       ) : (

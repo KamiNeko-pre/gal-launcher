@@ -64,6 +64,42 @@ func TestLandscapeEligibilityAndImageDecoding(t *testing.T) {
 	}
 }
 
+func TestCoverScoringPrefersStandardLandscapeOverUltrawideBanner(t *testing.T) {
+	standard169, ok := ScoreCandidateDimensions(1280, 720, "ymgal.jpg", 80)
+	if !ok {
+		t.Fatal("1280x720 must be eligible")
+	}
+	classic43, ok := ScoreCandidateDimensions(800, 600, "official.jpg", 85)
+	if !ok {
+		t.Fatal("800x600 must be eligible")
+	}
+	ultrawide3840, ok := ScoreCandidateDimensions(3840, 1240, "sgdb_hero.png", 95)
+	if !ok {
+		t.Fatal("3840x1240 banner must remain eligible as fallback")
+	}
+	if standard169 <= ultrawide3840 {
+		t.Fatalf("expected 1280x720 score (%.1f) > 3840x1240 banner score (%.1f)", standard169, ultrawide3840)
+	}
+
+	merged := mergeCoverCandidates([]domain.CoverCandidate{
+		{ID: "sgdb", Source: "SteamGridDB", Path: "/tmp/sgdb.png", Width: 3840, Height: 1240, Score: ultrawide3840},
+		{ID: "official43", Source: "官网", Path: "/tmp/off43.jpg", Width: 800, Height: 600, Score: classic43},
+		{ID: "ym169", Source: "月幕主图", Path: "/tmp/ym169.jpg", Width: 1280, Height: 720, Score: standard169},
+	})
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 merged candidates, got %d", len(merged))
+	}
+	if merged[0].ID != "ym169" {
+		t.Fatalf("expected standard 16:9 candidate first, got %+v", merged)
+	}
+	if merged[1].ID != "official43" {
+		t.Fatalf("expected classic 4:3 candidate ahead of 3.1:1 banner, got %+v", merged)
+	}
+	if merged[2].ID != "sgdb" {
+		t.Fatalf("expected 3.1:1 banner kept as fallback at last rank, got %+v", merged)
+	}
+}
+
 func TestCommunityTitleMatchGuard(t *testing.T) {
 	if !IsReliableCommunityTitleMatch(0.58) {
 		t.Fatal("0.58 should pass community threshold")

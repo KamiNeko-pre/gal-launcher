@@ -77,7 +77,14 @@ describe("ThemeHost & 6-theme frozen skin layer", () => {
     expect(atelierCss).toContain('@import "@fontsource/shippori-mincho/');
     expect(atelierCss).toContain("font-synthesis:style");
     expect(atelierCss).not.toContain("Georgia,");
-    expect(atelierCss).toContain('"Caveat","STKaiti","KaiTi","Segoe Script",cursive');
+    expect(atelierCss).toContain('"STKaiti","KaiTi","Shippori Mincho","STSong",serif');
+    expect(atelierCss).toContain('"STSong","SimSun","Shippori Mincho",serif');
+    expect(atelierCss).toContain("line-height: 1.24;");
+    expect(atelierCss).toContain("padding-bottom: 0.08em;");
+    expect(editorialCss).toContain('font-family:"STZhongsong","STSong","SimSun","Fraunces",serif;font-weight:400');
+    expect(auroraCss).toContain('font-family:"STSong","SimSun","Instrument Serif",serif;font-weight:400');
+    expect(monoluxCss).toContain('font-family:"STZhongsong","STSong","SimSun","Cormorant Garamond",serif');
+    expect(arcadeCss).toContain('[data-theme="arcade"] .game-info h1{font-family:"Microsoft YaHei UI","Microsoft YaHei","Space Grotesk",sans-serif');
     expect(editorialCss).toContain('@import "@fontsource/fraunces/');
     expect(editorialCss).toContain('@import "@fontsource/inter-tight/');
     expect(editorialCss).toContain('@import "@fontsource/jetbrains-mono/');
@@ -357,4 +364,73 @@ describe("ThemeHost & 6-theme frozen skin layer", () => {
       expect(screen.queryByText("tags ♪")).toBeNull();
     }
   );
+
+  it.each<readonly [ThemeId, string, string]>([
+    ["atelier", ".hero-polaroid .ph", ".hero-polaroid .ph-img"],
+    ["aurora", ".cover-main", ".cover-art-img"],
+    ["monolux", ".frame.focus .art", ".frame.focus .art-img"],
+    ["editorial", ".plate", ".plate-img"],
+    ["arcade", ".poster", ".poster img"]
+  ])(
+    "adapts %s hero frame aspect ratio to natural image dimensions without cropping",
+    async (themeId, frameSelector, imgSelector) => {
+      const api = createPreviewLauncherApi(sampleGames);
+      setLauncherApi(api);
+      await useLibraryStore.getState().hydrate(api);
+      useUiStore.getState().setActiveTheme(themeId);
+      useFilterStore.getState().setSelectedId("g1");
+
+      const { container } = render(<ThemeHost />);
+      const img = await waitFor(() => {
+        const el = container.querySelector<HTMLImageElement>(imgSelector);
+        expect(el).toBeTruthy();
+        return el!;
+      });
+
+      expect(img.getAttribute("draggable")).toBe("false");
+      Object.defineProperty(img, "naturalWidth", { configurable: true, value: 800 });
+      Object.defineProperty(img, "naturalHeight", { configurable: true, value: 600 });
+      fireEvent.load(img);
+
+      const frame = container.querySelector<HTMLElement>(frameSelector)!;
+      await waitFor(() => {
+        expect(frame.style.getPropertyValue("--hero-ratio")).toBe("1.3333");
+      });
+    }
+  );
+
+  it("applies per-game heroFit cover and focal coordinates across framed themes and Cinema", async () => {
+    const coverGame: Game = {
+      id: "g-banner",
+      title: "Banner Test",
+      backgroundPath: "D:\\banner.png",
+      heroFit: "cover",
+      heroFocalX: 80,
+      heroFocalY: 22
+    };
+    const api = createPreviewLauncherApi([coverGame]);
+    setLauncherApi(api);
+    await useLibraryStore.getState().hydrate(api);
+    useFilterStore.getState().setSelectedId("g-banner");
+
+    useUiStore.getState().setActiveTheme("atelier");
+    const atelierView = render(<ThemeHost />);
+    const img = await waitFor(() => {
+      const el = atelierView.container.querySelector<HTMLImageElement>(".hero-polaroid .ph-img");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const frame = atelierView.container.querySelector<HTMLElement>(".hero-polaroid .ph")!;
+    expect(frame.style.getPropertyValue("--hero-ratio")).toBe("1.7778");
+    expect(img.style.objectFit).toBe("cover");
+    expect(img.style.objectPosition).toBe("80% 22%");
+    atelierView.unmount();
+
+    useUiStore.getState().setActiveTheme("cinema");
+    const cinemaView = render(<ThemeHost />);
+    await waitFor(() => {
+      const backdrop = cinemaView.container.querySelector<HTMLElement>(".backdrop");
+      expect(backdrop?.style.backgroundPosition).toBe("80% 22%");
+    });
+  });
 });

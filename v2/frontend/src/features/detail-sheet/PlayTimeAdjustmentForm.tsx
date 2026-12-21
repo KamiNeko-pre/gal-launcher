@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
 import { getLauncherApi, normalizeApiError } from "../../api/client";
-import { hasPlayTimeAdjustment, parseTargetSeconds, splitPlayTimeDisplay } from "../../domain/playTime";
+import { displayPlaySeconds, hasPlayTimeAdjustment, parseTargetSeconds, splitPlayTimeDisplay } from "../../domain/playTime";
 import type { Game } from "../../domain/types";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useUiStore } from "../../stores/uiStore";
@@ -23,6 +24,9 @@ export function PlayTimeAdjustmentForm({
   const applyAuthoritativeGame = useLibraryStore((s) => s.applyAuthoritativeGame);
   const pushErrorNotice = useUiStore((s) => s.pushErrorNotice);
   const showToast = useUiStore((s) => s.showToast);
+
+  const formId = useId();
+  const hoursInputRef = useRef<HTMLInputElement>(null);
 
   const [open, setOpen] = useState(false);
   const [hours, setHours] = useState("");
@@ -95,6 +99,7 @@ export function PlayTimeAdjustmentForm({
       });
       if (res.ok && res.game) {
         applyAuthoritativeGame(res.game);
+        prefill(displayPlaySeconds(res.game));
         showToast(`已调整时长（${label}）`);
       } else {
         setError(res.message || "修正未生效，请稍后重试");
@@ -148,62 +153,49 @@ export function PlayTimeAdjustmentForm({
 
   return (
     <div className="playtime-hero">
-      <div className="playtime-head">
-        <div className="playtime-main">
-          <div className="playtime-label-row">
-            <span className="playtime-label">总时长</span>
-            {adjusted && <small className="playtime-adjusted">含手动修正</small>}
-          </div>
-          <strong className="playtime-value">
-            {playParts.prefix && <span className="playtime-unit">{playParts.prefix}</span>}
-            <span className="playtime-num">{playParts.value}</span>
-            {" "}
-            <span className="playtime-unit">{playParts.unit}</span>
-          </strong>
-        </div>
-        {!showEditor && !isRunning && (
-          <div className="playtime-quick-row">
+      <div className="playtime-main">
+        <strong className="playtime-value" aria-label={`总游玩时长 ${playParts.prefix ?? ""}${playParts.value} ${playParts.unit}`}>
+          {playParts.prefix && <span className="playtime-unit">{playParts.prefix}</span>}
+          <span className="playtime-num">{playParts.value}</span>
+          <span className="playtime-unit">{playParts.unit}</span>
+        </strong>
+      </div>
+      {(adjusted || (!showEditor && !isRunning)) && (
+        <div className="playtime-meta-row">
+          {adjusted && <small className="playtime-adjusted">含手动修正</small>}
+          {!showEditor && !isRunning && (
             <button
               type="button"
-              className="soft-button playtime-chip"
-              disabled={saving}
-              onClick={() => void handleQuickDelta(1800, "+30m")}
-            >
-              +30m
-            </button>
-            <button
-              type="button"
-              className="soft-button playtime-chip"
-              disabled={saving}
-              onClick={() => void handleQuickDelta(3600, "+1h")}
-            >
-              +1h
-            </button>
-            <button
-              type="button"
-              className="soft-button playtime-chip playtime-adjust-open"
+              className="playtime-adjust-open"
               aria-label="手动修正时长"
-              title="手动修正时长"
+              title="调整或手动修正游玩时长"
+              aria-expanded={showEditor}
+              aria-controls={formId}
               disabled={saving}
               onClick={() => {
                 setOpen(true);
                 prefill(totalSeconds);
+                window.setTimeout(() => {
+                  hoursInputRef.current?.focus();
+                  hoursInputRef.current?.select();
+                }, 0);
               }}
             >
-              修正
+              <SlidersHorizontal size={11} aria-hidden="true" />
+              <span>修正时长</span>
             </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
       {monitoringState === "frozen" && (
         <p role="status" className="sheet-hint playtime-frozen-hint">
           进程监测中断，计时已暂停{frozenReason ? `（${frozenReason}）` : ""}。
         </p>
       )}
       {showEditor && (
-        <form
-          className="playtime-adjust"
-          onSubmit={(e) => void handleSubmit(e)}
+        <div
+          id={formId}
+          className="playtime-adjust-panel"
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Escape") {
@@ -214,54 +206,82 @@ export function PlayTimeAdjustmentForm({
             }
           }}
         >
-          <label htmlFor="playtime-adjust-hours">修正为</label>
-          <input
-            id="playtime-adjust-hours"
-            type="number"
-            min={0}
-            max={99999}
-            value={hours}
-            onChange={(e) => setHours(e.target.value)}
-            placeholder="时"
-            disabled={saving}
-          />
-          <span>时</span>
-          <input
-            aria-label="分钟"
-            type="number"
-            min={0}
-            max={59}
-            value={minutes}
-            onChange={(e) => setMinutes(e.target.value)}
-            placeholder="分"
-            disabled={saving}
-          />
-          <span>分</span>
-          <button type="submit" className="soft-button" disabled={saving}>
-            {saving ? "保存中…" : "保存"}
-          </button>
-          <button
-            type="button"
-            className="soft-button"
-            disabled={saving}
-            onClick={() => {
-              setOpen(false);
-              setError("");
-            }}
-          >
-            取消
-          </button>
-          {adjusted && (
-            <button type="button" className="soft-button" disabled={saving} onClick={() => void handleClear()}>
-              清除修正
+          <div className="playtime-adjust-quick">
+            <span className="playtime-adjust-caption">快捷增加</span>
+            <div className="playtime-quick-row" role="group" aria-label="快捷调整时长">
+              <button
+                type="button"
+                className="soft-button playtime-chip"
+                disabled={saving}
+                onClick={() => void handleQuickDelta(1800, "+30m")}
+              >
+                +30m
+              </button>
+              <button
+                type="button"
+                className="soft-button playtime-chip"
+                disabled={saving}
+                onClick={() => void handleQuickDelta(3600, "+1h")}
+              >
+                +1h
+              </button>
+            </div>
+          </div>
+          <form className="playtime-adjust" onSubmit={(e) => void handleSubmit(e)}>
+            <label htmlFor="playtime-adjust-hours">修正为</label>
+            <input
+              ref={hoursInputRef}
+              id="playtime-adjust-hours"
+              name="hours"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={99999}
+              value={hours}
+              onChange={(e) => setHours(e.target.value)}
+              placeholder="时"
+              disabled={saving}
+            />
+            <span>时</span>
+            <input
+              aria-label="分钟"
+              name="minutes"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={59}
+              value={minutes}
+              onChange={(e) => setMinutes(e.target.value)}
+              placeholder="分"
+              disabled={saving}
+            />
+            <span>分</span>
+            <button type="submit" className="soft-button playtime-adjust-save" disabled={saving}>
+              {saving ? "保存中…" : "保存"}
             </button>
-          )}
-          {error && (
-            <em className="playtime-adjust-error" role="alert">
-              {error}
-            </em>
-          )}
-        </form>
+            <button
+              type="button"
+              className="soft-button"
+              disabled={saving}
+              onClick={() => {
+                setOpen(false);
+                setError("");
+              }}
+            >
+              取消
+            </button>
+            {adjusted && (
+              <button type="button" className="soft-button" disabled={saving} onClick={() => void handleClear()}>
+                清除修正
+              </button>
+            )}
+            {error && (
+              <em className="playtime-adjust-error" role="alert">
+                {error}
+              </em>
+            )}
+          </form>
+        </div>
       )}
     </div>
   );

@@ -6,6 +6,7 @@ import type { ThemeViewProps } from "../contract";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
+import { useNaturalAspectRatio } from "../useNaturalAspectRatio";
 
 export function AuroraLayout({ view }: { view: ThemeViewProps }) {
   const {
@@ -60,6 +61,7 @@ export function AuroraLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
+  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
 
   const list = viewMode === "collection" ? collectionGames : filteredGames;
   const idx = selected ? list.findIndex((g) => g.id === selected.id) : -1;
@@ -263,9 +265,27 @@ export function AuroraLayout({ view }: { view: ThemeViewProps }) {
               <div className="cover-stack">
                 {ghostLeftImg && <div className="ghost-cover left" data-nsfw={isGameNsfw(ghostLeft) ? "true" : undefined} data-manual-nsfw={ghostLeft?.nsfw === true ? "true" : undefined} style={{ backgroundImage: `url("${ghostLeftImg}")` }} />}
                 {ghostRightImg && <div className="ghost-cover right" data-nsfw={isGameNsfw(ghostRight) ? "true" : undefined} data-manual-nsfw={ghostRight?.nsfw === true ? "true" : undefined} style={{ backgroundImage: `url("${ghostRightImg}")` }} />}
-                <div className="cover-main">
-                  <div className="cover-img" style={selectedImage ? { backgroundImage: `url("${selectedImage}")` } : undefined}>
-                    {!selectedImage && <div className="cover-empty">无封面</div>}
+                <div
+                  className={selectedImage ? "cover-main has-image" : "cover-main is-empty"}
+                  style={selectedImage ? heroFrame.ratioStyle : undefined}
+                >
+                  <div className={selectedImage ? "cover-img has-image" : "cover-img is-empty"}>
+                    {selectedImage ? (
+                      <img
+                        ref={heroFrame.imgRef}
+                        className="cover-art-img"
+                        src={selectedImage}
+                        style={heroFrame.imgStyle}
+                        alt=""
+                        loading="eager"
+                        fetchPriority="high"
+                        draggable={false}
+                        decoding="async"
+                        onLoad={heroFrame.onLoad}
+                      />
+                    ) : (
+                      <div className="cover-empty">无封面</div>
+                    )}
                   </div>
                   <div className="cover-glow" />
                 </div>

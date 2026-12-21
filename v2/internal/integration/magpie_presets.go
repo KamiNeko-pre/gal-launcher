@@ -29,8 +29,8 @@ var MagpiePresets = []MagpiePresetSpec{
 			ID:             domain.MagpiePresetLight,
 			Label:          "轻量",
 			Target:         "轻量超分（自适应画幅）",
-			Description:    "中下负载，适合原生 720p/较低分辨率 Galgame；随 Magpie 当前缩放模式适配全屏或窗口尺寸",
-			Recommendation: "建议核显、老显卡或入门独显",
+			Description:    "中下负载，适合原生 720p / 较低分辨率 Galgame；随 Magpie 当前缩放模式适配全屏或窗口尺寸",
+			Recommendation: "建议核显（Iris Xe / Radeon 780M）或入门独显（GTX 1050 / RX 560 及以上）",
 		},
 		Effects: []map[string]any{
 			{"name": "Bicubic", "scalingType": 1, "scale": map[string]int{"x": 1, "y": 1}},
@@ -42,8 +42,8 @@ var MagpiePresets = []MagpiePresetSpec{
 			ID:             domain.MagpiePresetBalanced,
 			Label:          "均衡",
 			Target:         "均衡超分（自适应画幅）",
-			Description:    "中等负载，兼顾文字锐度、人物线条与稳定帧率；默认触发全屏缩放，4K 屏若需窗口化可按 Alt+Shift+Q 切换 Magpie 窗口缩放",
-			Recommendation: "建议 RTX 4060 笔记本或同级显卡",
+			Description:    "中等负载，兼顾文字锐度、人物线条与稳定帧率；默认触发全屏缩放，需窗口缩放可按 Alt+Shift+Q 切换",
+			Recommendation: "建议主流独显（GTX 1660 / RTX 3050 / RX 6600 及以上）",
 		},
 		Effects: []map[string]any{
 			{"name": `Anime4K\Anime4K_Upscale_S`},
@@ -56,8 +56,8 @@ var MagpiePresets = []MagpiePresetSpec{
 			ID:             domain.MagpiePresetQuality,
 			Label:          "高清",
 			Target:         "高清超分（自适应画幅）",
-			Description:    "高负载，强化线条与 CG 细节，适合 2K/4K 高分辨率屏幕；全屏适配显示器，4K 屏需窗口缩放可按 Alt+Shift+Q 并拖动窗口",
-			Recommendation: "建议 RTX 4060 或同级显卡",
+			Description:    "高负载，强化线条与 CG 细节，适合 2K / 4K 高分辨率屏幕；需窗口缩放可按 Alt+Shift+Q 切换",
+			Recommendation: "建议中高端独显（RTX 3060 / RTX 4060 / RX 6700 XT 及以上）",
 		},
 		Effects: []map[string]any{
 			{"name": `Anime4K\Anime4K_Upscale_VL`},
@@ -71,7 +71,7 @@ var MagpiePresets = []MagpiePresetSpec{
 			Label:          "4K",
 			Target:         "极高画质（适合 4K 全屏）",
 			Description:    "很高负载，双路 Anime4K 强化输出，优先保证 4K 全屏画质；长时间运行前请观察显存与帧率",
-			Recommendation: "建议 RTX 4060 或同级显卡，4K 输出也可尝试",
+			Recommendation: "建议高性能独显（RTX 4070 / RTX 3080 / RX 7800 XT 及以上）",
 		},
 		Effects: []map[string]any{
 			{"name": `Anime4K\Anime4K_Upscale_VL`},

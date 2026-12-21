@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -308,6 +310,43 @@ describe("UX & P0 Bugfix Regressions", () => {
     expect(cardBtn).not.toBeDisabled();
   });
 
+  it("CoverPickerModal displays ratio badges and saves per-game cover-fit focal coordinates", async () => {
+    const gameWithBanner = {
+      ...sampleGame,
+      id: "g-focal",
+      backgroundPath: "D:\\banner.png"
+    };
+    const api = createPreviewLauncherApi([gameWithBanner]);
+    const patchSpy = vi.spyOn(api.library, "patchGame");
+    vi.spyOn(api.cover, "findCoverCandidates").mockResolvedValue([
+      { id: "c-std", title: "Std", source: "月幕主图", path: "D:\\std.jpg", width: 1280, height: 720, score: 220, reason: "标准" },
+      { id: "c-wide", title: "Wide", source: "SteamGridDB", path: "D:\\wide.png", width: 3840, height: 1240, score: 150, reason: "超宽" }
+    ]);
+    setLauncherApi(api);
+    await useLibraryStore.getState().hydrate(api);
+    useUiStore.getState().openCoverPicker("g-focal");
+
+    render(<CoverPickerModal />);
+    expect(await screen.findByText("标准横图")).toBeInTheDocument();
+    expect(screen.getByText("超宽条幅")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /铺满画框/ }));
+    fireEvent.click(screen.getByRole("button", { name: "偏右" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存构图" }));
+
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith(
+        "g-focal",
+        expect.objectContaining({
+          mode: "manual",
+          heroFit: "cover",
+          heroFocalX: 80,
+          heroFocalY: 50
+        })
+      )
+    );
+  });
+
   it("ProviderSettingsSection saves cover gateway URL/token and displays live gateway health capabilities", async () => {
     const api = createPreviewLauncherApi([sampleGame]);
     const setSpy = vi.spyOn(api.window, "setProviderSettings");
@@ -347,5 +386,15 @@ describe("UX & P0 Bugfix Regressions", () => {
     expect(probeSpy).toHaveBeenCalledWith("https://cover.example.com", "tok-123");
     expect(await screen.findByText(/缓存 15 条 \/ 60 图/)).toBeInTheDocument();
     expect(screen.getByText(/steamGridDB \/ igdb \/ cngal/)).toBeInTheDocument();
+  });
+
+  it("bounds stats-backfill grid tracks with minmax(0, ...) and styles modal selects to prevent long-title horizontal overflow", () => {
+    const stylesCss = readFileSync(resolve(__dirname, "../themes/styles/styles.css"), "utf8");
+    expect(stylesCss).toContain("container: stats-backfill / inline-size;");
+    expect(stylesCss).toContain("grid-template-columns: minmax(0, 1fr);");
+    expect(stylesCss).toContain(".stats-backfill-fields > :is(select, input)");
+    expect(stylesCss).toContain("@container stats-backfill (inline-size < 680px)");
+    expect(stylesCss).toContain("grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr);");
+    expect(stylesCss).toMatch(/\.modal select \{[\s\S]*?border-radius:\s*10px;/);
   });
 });

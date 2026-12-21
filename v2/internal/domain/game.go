@@ -36,6 +36,19 @@ const (
 	MagpiePresetFourK    MagpiePresetID = "fourK"
 )
 
+// HeroFitMode selects how a game's landscape hero visual fills its display frame.
+type HeroFitMode string
+
+const (
+	HeroFitContain HeroFitMode = "contain"
+	HeroFitCover   HeroFitMode = "cover"
+)
+
+// ValidHeroFitMode reports whether m is empty or a supported hero fit mode.
+func ValidHeroFitMode(m HeroFitMode) bool {
+	return m == "" || m == HeroFitContain || m == HeroFitCover
+}
+
 // TranslationStatus tracks description translation outcomes.
 type TranslationStatus string
 
@@ -174,6 +187,9 @@ type Game struct {
 	WorkingDirectory            string                `json:"workingDirectory"`
 	CoverPath                   string                `json:"coverPath"`
 	BackgroundPath              string                `json:"backgroundPath"`
+	HeroFit                     HeroFitMode           `json:"heroFit,omitempty"`
+	HeroFocalX                  *float64              `json:"heroFocalX,omitempty"`
+	HeroFocalY                  *float64              `json:"heroFocalY,omitempty"`
 	Status                      GameStatus            `json:"status"`
 	Archived                    bool                  `json:"archived,omitempty"`
 	ArchivedInstallPath         string                `json:"archivedInstallPath,omitempty"`

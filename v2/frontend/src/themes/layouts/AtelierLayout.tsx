@@ -7,6 +7,7 @@ import type { ThemeViewProps } from "../contract";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
+import { useNaturalAspectRatio } from "../useNaturalAspectRatio";
 
 export function AtelierLayout({ view }: { view: ThemeViewProps }) {
   const {
@@ -60,6 +61,7 @@ export function AtelierLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
+  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
 
   const list = viewMode === "collection" ? collectionGames : filteredGames;
   const no = selected ? Math.max(1, list.findIndex((g) => g.id === selected.id) + 1) : 0;
@@ -192,10 +194,31 @@ export function AtelierLayout({ view }: { view: ThemeViewProps }) {
         </main>
       ) : selected ? (
         <main className="board">
-          <article className="hero-polaroid" style={{ "--rot": "-1.5deg" } as React.CSSProperties}>
+          <div className="polaroid-stage">
+            <article className="hero-polaroid" style={{ "--rot": "-1.5deg" } as React.CSSProperties}>
             <div className="washi top" />
-            <div className="ph" style={selectedImage ? { backgroundImage: `url("${selectedImage}")` } : undefined}>
-              {!selectedImage && <div className="ph-empty">no photo</div>}
+            <div className="ph-slot">
+              <div
+                className={selectedImage ? "ph has-image" : "ph is-empty"}
+                style={selectedImage ? heroFrame.ratioStyle : undefined}
+              >
+                {selectedImage ? (
+                  <img
+                    ref={heroFrame.imgRef}
+                    className="ph-img"
+                    src={selectedImage}
+                    style={heroFrame.imgStyle}
+                    alt=""
+                    loading="eager"
+                    fetchPriority="high"
+                    draggable={false}
+                    decoding="async"
+                    onLoad={heroFrame.onLoad}
+                  />
+                ) : (
+                  <div className="ph-empty">no photo</div>
+                )}
+              </div>
             </div>
             <div className="hand">
               <span className="num">
@@ -242,6 +265,7 @@ export function AtelierLayout({ view }: { view: ThemeViewProps }) {
               </button>
             </div>
           </article>
+          </div>
 
           <div className="desk-notes">
             <aside className="note ynote" style={{ "--rot": "3deg" } as React.CSSProperties}>

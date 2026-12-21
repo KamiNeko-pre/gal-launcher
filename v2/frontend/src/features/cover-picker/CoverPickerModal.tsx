@@ -11,6 +11,22 @@ import type { CoverCandidate } from "../../domain/types";
 import { useLibraryStore } from "../../stores/libraryStore";
 import { useTaskStore } from "../../stores/taskStore";
 import { useUiStore } from "../../stores/uiStore";
+import { HeroFramingPanel } from "./HeroFramingPanel";
+
+function formatCandidateAspectTag(width: number, height: number): { label: string; kind: "standard" | "classic" | "ultrawide" } | null {
+  if (!width || !height) return null;
+  const ratio = width / height;
+  if (ratio >= 1.45 && ratio <= 1.95) {
+    return { label: "标准横图", kind: "standard" };
+  }
+  if ((ratio >= 1.25 && ratio < 1.45) || (ratio > 1.95 && ratio <= 2.25)) {
+    return { label: ratio < 1.45 ? "4:3 横图" : "宽幅横图", kind: "classic" };
+  }
+  if (ratio > 2.25) {
+    return { label: "超宽条幅", kind: "ultrawide" };
+  }
+  return null;
+}
 
 const SEARCH_SAFETY_TIMEOUT_MS = 22000;
 
@@ -250,7 +266,13 @@ export function CoverPickerModal() {
         const updated = await getLauncherApi().cover.applyCover(game.id, imagePath);
         applyAuthoritativeGame(updated);
       } else {
-        await patchGame(game.id, { mode: "manual", backgroundPath: imagePath });
+        await patchGame(game.id, {
+          mode: "manual",
+          backgroundPath: imagePath,
+          heroFit: "contain",
+          heroFocalX: 50,
+          heroFocalY: 50
+        });
       }
       invalidatePending();
       closeCoverPicker();
@@ -396,6 +418,8 @@ export function CoverPickerModal() {
           </div>
         </div>
 
+        {targetField === "backgroundPath" && <HeroFramingPanel game={game} />}
+
         {showPartialBanner && (
           <div
             className="search-recovery"
@@ -471,8 +495,14 @@ export function CoverPickerModal() {
                     >
                       {candidate.source}
                     </span>
-                    <span>
+                    <span className="candidate-dims">
                       {candidate.width} × {candidate.height}
+                      {(() => {
+                        const tag = formatCandidateAspectTag(candidate.width, candidate.height);
+                        return tag ? (
+                          <em className={`candidate-ratio-tag is-${tag.kind}`}>{tag.label}</em>
+                        ) : null;
+                      })()}
                     </span>
                     <small>{unavailable ? "图片无法显示，请重新搜索或选择本地图片" : candidate.reason}</small>
                   </button>

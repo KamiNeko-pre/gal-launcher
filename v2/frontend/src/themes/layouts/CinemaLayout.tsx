@@ -20,6 +20,7 @@ import type { ThemeViewProps } from "../contract";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
+import { cinemaBackdropPosition } from "../useNaturalAspectRatio";
 import { CinemaShelfScrollbar } from "./CinemaShelfScrollbar";
 
 export function CinemaLayout({ view }: { view: ThemeViewProps }) {
@@ -79,7 +80,13 @@ export function CinemaLayout({ view }: { view: ThemeViewProps }) {
 
   return (
     <>
-      <div className="backdrop" style={{ backgroundImage: selectedImage ? `url("${selectedImage}")` : undefined }} />
+      <div
+        className="backdrop"
+        style={{
+          backgroundImage: selectedImage ? `url("${selectedImage}")` : undefined,
+          backgroundPosition: cinemaBackdropPosition(selected)
+        }}
+      />
       {fadingImage && <div className="backdrop fading" style={{ backgroundImage: `url("${fadingImage}")` }} />}
       <div className="backdrop-mask" />
 

@@ -7,6 +7,7 @@ import type { ThemeViewProps } from "../contract";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
+import { useNaturalAspectRatio } from "../useNaturalAspectRatio";
 
 export function EditorialLayout({ view }: { view: ThemeViewProps }) {
   const {
@@ -62,6 +63,7 @@ export function EditorialLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
+  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
 
   const lastFlipAt = useRef(-Infinity);
   const [turning, setTurning] = useState<{ dir: "prev" | "next"; targetId: string } | null>(null);
@@ -264,10 +266,29 @@ export function EditorialLayout({ view }: { view: ThemeViewProps }) {
 
           <section className="page left">
             <div className="folio">p. {String(folio).padStart(3, "0")}</div>
-            <div className="plate" style={{ backgroundImage: selectedImage ? `url("${selectedImage}")` : undefined }}>
-              {selectedImage && <div className="plate-img" style={{ backgroundImage: `url("${selectedImage}")` }} />}
-              {!selectedImage && <div className="plate-empty">NO IMAGE</div>}
-              <div className="plate-cap">封面故事 . COVER STORY</div>
+            <div className="plate-slot">
+              <div
+                className={selectedImage ? "plate has-image" : "plate is-empty"}
+                style={selectedImage ? heroFrame.ratioStyle : undefined}
+              >
+                {selectedImage ? (
+                  <img
+                    ref={heroFrame.imgRef}
+                    className="plate-img"
+                    src={selectedImage}
+                    style={heroFrame.imgStyle}
+                    alt=""
+                    loading="eager"
+                    fetchPriority="high"
+                    draggable={false}
+                    decoding="async"
+                    onLoad={heroFrame.onLoad}
+                  />
+                ) : (
+                  <div className="plate-empty">NO IMAGE</div>
+                )}
+                <div className="plate-cap">封面故事 . COVER STORY</div>
+              </div>
             </div>
             <div className="caption">
               <span>{displayTitleOf(selected)}</span>

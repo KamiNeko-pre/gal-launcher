@@ -87,6 +87,9 @@ var (
 )
 
 // ScoreCandidateDimensions scores an eligible landscape candidate image.
+// Standard desktop ratios (16:9, 16:10, 4:3) outrank ultra-wide 3.1:1 banners so
+// key visuals are chosen ahead of thin Steam header ribbons while keeping banners
+// available as fallback candidates.
 // Returns (0, false) if dimensions fail landscape eligibility.
 func ScoreCandidateDimensions(width, height int, fileName string, sourceWeight float64) (float64, bool) {
 	if !IsLandscapeCoverDimensions(width, height) {
@@ -94,25 +97,29 @@ func ScoreCandidateDimensions(width, height int, fileName string, sourceWeight f
 	}
 	ratio := float64(width) / float64(height)
 	megapixels := float64(width*height) / 1_000_000.0
-	bonus := megapixels * 28
-	if bonus > 80 {
-		bonus = 80
+	bonus := megapixels * 20
+	if bonus > 45 {
+		bonus = 45
 	}
 	score := sourceWeight + bonus
-	if ratio >= 1.45 && ratio <= 1.95 {
-		score += 50
-	} else if ratio >= 2.85 && ratio <= 3.3 {
-		// Steam / SteamGridDB hero banner aspect ratio (1920x620 / 3840x1240 = 3.097).
-		score += 36
+	switch {
+	case ratio >= 1.45 && ratio <= 1.95:
+		score += 90
+	case (ratio >= 1.25 && ratio < 1.45) || (ratio > 1.95 && ratio <= 2.25):
+		score += 64
+	case ratio > 2.25:
+		// Ultra-wide hero strips (e.g. 1920x620 / 3840x1240 = 3.097) stay eligible
+		// as fallback candidates but must not outrank standard 16:9 / 4:3 artwork.
+		score -= 30
 	}
 	if width >= 1280 {
-		score += 28
+		score += 20
 	}
 	if width >= 1920 {
-		score += 24
+		score += 12
 	}
 	if height >= 720 {
-		score += 18
+		score += 16
 	}
 	lower := strings.ToLower(filepath.Base(fileName))
 	if reGoodFileHint.MatchString(lower) {

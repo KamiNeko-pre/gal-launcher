@@ -12,8 +12,6 @@ import { extractDroppedImagePath } from "../../domain/imageDrop";
 import {
   GAME_STATUSES,
   type GameStatus,
-  type MagpiePresetId,
-  type MagpiePresetOption,
   type SavePathCandidate
 } from "../../domain/types";
 import { useLibraryStore } from "../../stores/libraryStore";
@@ -38,7 +36,6 @@ export function GameEditorModal() {
   const [saveCandidates, setSaveCandidates] = useState<SavePathCandidate[] | null>(null);
   const [locatingSave, setLocatingSave] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [presets, setPresets] = useState<MagpiePresetOption[]>([]);
   const [launchIconUrl, setLaunchIconUrl] = useState("");
   const [launchIconType, setLaunchIconType] = useState("UNKNOWN");
   const [pickingLaunchFile, setPickingLaunchFile] = useState(false);
@@ -103,16 +100,6 @@ export function GameEditorModal() {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   });
-
-  useEffect(() => {
-    if (!editingGameId) return;
-    void getLauncherApi()
-      .integration.getMagpiePresets()
-      .then((list) => setPresets(Array.isArray(list) ? list : []))
-      .catch((error) => {
-        console.warn("[editor] getMagpiePresets failed", normalizeApiError(error).message);
-      });
-  }, [editingGameId]);
 
   const draftExecutablePath = draft?.executablePath?.trim() || "";
   useEffect(() => {
@@ -583,26 +570,6 @@ export function GameEditorModal() {
                 />
                 <span>启用 Magpie 超分</span>
               </label>
-              {draft.magpieEnabled && (
-                <label className="full">
-                  Magpie 画质方案
-                  <select
-                    value={draft.magpiePresetId || "balanced"}
-                    onChange={(e) => setDraft({ ...draft, magpiePresetId: e.target.value as MagpiePresetId })}
-                  >
-                    {presets.length > 0
-                      ? presets.map((p) => <option key={p.id} value={p.id}>{p.label}（{p.target}）</option>)
-                      : (
-                        <>
-                          <option value="light">轻量</option>
-                          <option value="balanced">均衡</option>
-                          <option value="quality">精细</option>
-                          <option value="fourK">极致</option>
-                        </>
-                      )}
-                  </select>
-                </label>
-              )}
             </div>
 
             <div

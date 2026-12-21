@@ -1,6 +1,9 @@
 package domain
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
 
 // PatchMode controls how GamePatch treats manualFields and existing ratings.
 type PatchMode string
@@ -61,6 +64,9 @@ type GamePatch struct {
 	WorkingDirectory         *string               `json:"workingDirectory,omitempty"`
 	CoverPath                *string               `json:"coverPath,omitempty"`
 	BackgroundPath           *string               `json:"backgroundPath,omitempty"`
+	HeroFit                  *HeroFitMode          `json:"heroFit,omitempty"`
+	HeroFocalX               *float64              `json:"heroFocalX,omitempty"`
+	HeroFocalY               *float64              `json:"heroFocalY,omitempty"`
 	Status                   *GameStatus           `json:"status,omitempty"`
 	Archived                 *bool                 `json:"archived,omitempty"`
 	ArchivedInstallPath      *string               `json:"archivedInstallPath,omitempty"`
@@ -94,6 +100,9 @@ func ApplyPatch(game Game, patch GamePatch) (Game, error) {
 	}
 	if patch.Status != nil && !ValidGameStatus(*patch.Status) {
 		return game, NewError(ErrValidation, "游戏状态无效: "+string(*patch.Status))
+	}
+	if patch.HeroFit != nil && !ValidHeroFitMode(*patch.HeroFit) {
+		return game, NewError(ErrValidation, "主图填充模式无效: "+string(*patch.HeroFit))
 	}
 
 	next := game
@@ -275,6 +284,21 @@ func ApplyPatch(game Game, patch GamePatch) (Game, error) {
 	if patch.BackgroundPath != nil && canWrite("backgroundPath") {
 		next.BackgroundPath = *patch.BackgroundPath
 		markManual("backgroundPath")
+	}
+	if patch.HeroFit != nil {
+		if *patch.HeroFit == HeroFitContain {
+			next.HeroFit = ""
+		} else {
+			next.HeroFit = *patch.HeroFit
+		}
+	}
+	if patch.HeroFocalX != nil && !math.IsNaN(*patch.HeroFocalX) && !math.IsInf(*patch.HeroFocalX, 0) {
+		v := math.Round(math.Max(0, math.Min(100, *patch.HeroFocalX))*10) / 10
+		next.HeroFocalX = &v
+	}
+	if patch.HeroFocalY != nil && !math.IsNaN(*patch.HeroFocalY) && !math.IsInf(*patch.HeroFocalY, 0) {
+		v := math.Round(math.Max(0, math.Min(100, *patch.HeroFocalY))*10) / 10
+		next.HeroFocalY = &v
 	}
 	if patch.Status != nil {
 		next.Status = *patch.Status

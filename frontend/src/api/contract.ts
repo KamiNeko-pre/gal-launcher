@@ -1,6 +1,7 @@
 import type {
   AddManualSessionRequest,
   ApplyMetadataPatchRequest,
+  AppReleaseInfo,
   ArchiveGameRequest,
   ArchiveGameResult,
   ArchiveRemoteCoversResult,
@@ -61,7 +62,9 @@ import type {
   SteamScanResult,
   TranslatorLaunchResult,
   TranslatorToolSettings,
-  UnarchiveGameResult
+  UnarchiveGameResult,
+  UpdateApplyResult,
+  UpdateDownloadResult
 } from "../domain/types";
 
 export interface LibraryServiceAPI {
@@ -231,6 +234,12 @@ export interface WindowServiceAPI {
   resetUnreadableProviderCredentials?(confirmed: boolean): Promise<void>;
   exportSupportSummary?(): Promise<boolean>;
   reportFirstPaint(): Promise<void>;
+  getAppVersion?(): Promise<string>;
+  checkForUpdates?(manual: boolean): Promise<AppReleaseInfo>;
+  downloadUpdate?(info: AppReleaseInfo): Promise<UpdateDownloadResult>;
+  cancelUpdateDownload?(): Promise<boolean>;
+  getPendingUpdate?(): Promise<UpdateDownloadResult | null>;
+  applyUpdateAndRestart?(stagedExePath: string): Promise<UpdateApplyResult>;
 }
 
 export interface LauncherAPI {

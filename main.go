@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"gal-launcher-v2/internal/app"
+	"gal-launcher-v2/internal/updater"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -25,6 +28,15 @@ func main() {
 		fmt.Println("gal-launcher-v2", appVersion)
 		return
 	}
+
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, "--wait-pid=") {
+			if pid, err := strconv.Atoi(strings.TrimPrefix(arg, "--wait-pid=")); err == nil && pid > 0 {
+				updater.WaitForProcessExit(pid, 8*time.Second)
+			}
+		}
+	}
+	updater.CleanupOldExecutable()
 
 	container, err := app.NewContainer(app.Config{
 		Version: appVersion,

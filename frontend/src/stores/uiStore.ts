@@ -1,7 +1,14 @@
 import { create } from "zustand";
 import { sanitizeErrorMessage } from "../api/errors";
 import { DEFAULT_PRIVACY_SETTINGS, normalizePrivacySettings, syncNsfwDocumentAttributes } from "../domain/nsfw";
-import type { PrivacySettings, ThemeId } from "../domain/types";
+import type {
+  AppReleaseInfo,
+  PrivacySettings,
+  ThemeId,
+  UpdateDownloadResult,
+  UpdateProgressEvent,
+  UpdateSettings
+} from "../domain/types";
 
 export interface UiRecoveryAction {
   label: string;
@@ -50,6 +57,14 @@ export interface UiStoreState {
   isCommandPaletteOpen: boolean;
   isStatsOpen: boolean;
   isDiscoverOpen: boolean;
+  isUpdateModalOpen: boolean;
+  appVersion: string;
+  updateSettings: UpdateSettings;
+  latestRelease: AppReleaseInfo | null;
+  pendingUpdate: UpdateDownloadResult | null;
+  updateProgress: UpdateProgressEvent | null;
+  updateBusy: boolean;
+  updatePillDismissed: boolean;
   isCoverPickerOpen: boolean;
   coverPickerGameId: string | null;
   editingGameId: string | null;
@@ -79,6 +94,14 @@ export interface UiStoreState {
   toggleCommandPalette: () => void;
   setIsStatsOpen: (open: boolean) => void;
   setIsDiscoverOpen: (open: boolean) => void;
+  setIsUpdateModalOpen: (open: boolean) => void;
+  setAppVersion: (version: string) => void;
+  setUpdateSettings: (patch: Partial<UpdateSettings>) => void;
+  setLatestRelease: (info: AppReleaseInfo | null) => void;
+  setPendingUpdate: (pending: UpdateDownloadResult | null) => void;
+  setUpdateProgress: (progress: UpdateProgressEvent | null) => void;
+  setUpdateBusy: (busy: boolean) => void;
+  setUpdatePillDismissed: (dismissed: boolean) => void;
   openCoverPicker: (gameId: string) => void;
   closeCoverPicker: () => void;
   setIsCoverPickerOpen: (open: boolean) => void;
@@ -132,6 +155,14 @@ const initialState = {
   isCommandPaletteOpen: false,
   isStatsOpen: false,
   isDiscoverOpen: false,
+  isUpdateModalOpen: false,
+  appVersion: "",
+  updateSettings: { autoCheck: true } as UpdateSettings,
+  latestRelease: null as AppReleaseInfo | null,
+  pendingUpdate: null as UpdateDownloadResult | null,
+  updateProgress: null as UpdateProgressEvent | null,
+  updateBusy: false,
+  updatePillDismissed: false,
   isCoverPickerOpen: false,
   coverPickerGameId: null as string | null,
   editingGameId: null as string | null,
@@ -179,6 +210,17 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
   toggleCommandPalette: () => set((s) => ({ isCommandPaletteOpen: !s.isCommandPaletteOpen })),
   setIsStatsOpen: (isStatsOpen) => set({ isStatsOpen }),
   setIsDiscoverOpen: (isDiscoverOpen) => set({ isDiscoverOpen }),
+  setIsUpdateModalOpen: (isUpdateModalOpen) => set({ isUpdateModalOpen }),
+  setAppVersion: (appVersion) => set({ appVersion }),
+  setUpdateSettings: (patch) =>
+    set((state) => ({
+      updateSettings: { ...state.updateSettings, ...patch }
+    })),
+  setLatestRelease: (latestRelease) => set({ latestRelease }),
+  setPendingUpdate: (pendingUpdate) => set({ pendingUpdate }),
+  setUpdateProgress: (updateProgress) => set({ updateProgress }),
+  setUpdateBusy: (updateBusy) => set({ updateBusy }),
+  setUpdatePillDismissed: (updatePillDismissed) => set({ updatePillDismissed }),
   openCoverPicker: (gameId) => set({ isCoverPickerOpen: true, coverPickerGameId: gameId }),
   closeCoverPicker: () => set({ isCoverPickerOpen: false, coverPickerGameId: null }),
   setIsCoverPickerOpen: (open) => set((s) => ({ isCoverPickerOpen: open, coverPickerGameId: open ? s.coverPickerGameId : null })),
@@ -210,6 +252,7 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
     if (s.isImportMenuOpen) { set({ isImportMenuOpen: false }); return true; }
     if (s.isTrashOpen) { set({ isTrashOpen: false }); return true; }
     if (s.isDiscoverOpen) { set({ isDiscoverOpen: false }); return true; }
+    if (s.isUpdateModalOpen) { set({ isUpdateModalOpen: false }); return true; }
     if (s.isStatsOpen) { set({ isStatsOpen: false }); return true; }
     if (s.isThemeOpen) {
       if (window.dispatchEvent(new Event("gal:request-settings-close", { cancelable: true }))) set({ isThemeOpen: false, settingsSection: null });
@@ -331,6 +374,10 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
     toastPaused = false;
     toastRemainingMs = TOAST_DURATION_MS;
     syncNsfwDocumentAttributes(DEFAULT_PRIVACY_SETTINGS, false);
-    set({ ...initialState, privacy: { ...DEFAULT_PRIVACY_SETTINGS } });
+    set({
+      ...initialState,
+      privacy: { ...DEFAULT_PRIVACY_SETTINGS },
+      updateSettings: { autoCheck: true }
+    });
   }
 }));

@@ -21,6 +21,7 @@ import { SettingsModal } from "./features/settings/SettingsModal";
 import { PlayStatsModal } from "./features/stats/PlayStatsModal";
 import { SteamImportModal } from "./features/steam-import/SteamImportModal";
 import { TrashModal, runLegacyImportWithFeedback, runPortableImportWithFeedback } from "./features/trash-backup/TrashModal";
+import { UpdateModal } from "./features/updater/UpdateModal";
 import { useFilterStore } from "./stores/filterStore";
 import { useLibraryStore } from "./stores/libraryStore";
 import { useSessionStore } from "./stores/sessionStore";
@@ -57,6 +58,12 @@ export function App() {
   const setActiveTheme = useUiStore((s) => s.setActiveTheme);
   const setIsFullscreen = useUiStore((s) => s.setIsFullscreen);
   const setStartFullscreen = useUiStore((s) => s.setStartFullscreen);
+  const setAppVersion = useUiStore((s) => s.setAppVersion);
+  const updateSettings = useUiStore((s) => s.updateSettings);
+  const setUpdateSettings = useUiStore((s) => s.setUpdateSettings);
+  const setLatestRelease = useUiStore((s) => s.setLatestRelease);
+  const setPendingUpdate = useUiStore((s) => s.setPendingUpdate);
+  const setUpdateProgress = useUiStore((s) => s.setUpdateProgress);
   const privacy = useUiStore((s) => s.privacy);
   const bossPrivacyActive = useUiStore((s) => s.bossPrivacyActive);
   const setPrivacy = useUiStore((s) => s.setPrivacy);
@@ -167,6 +174,7 @@ export function App() {
     scope: "all",
     bookshelfId: ""
   });
+  const hasAutoCheckedUpdateRef = useRef(false);
 
   useEffect(() => {
     const api = getLauncherApi();
@@ -212,6 +220,7 @@ export function App() {
           if (prefs.displayLanguage) setDisplayTitlePreference(prefs.displayLanguage);
           if (typeof prefs.startFullscreen === "boolean") setStartFullscreen(prefs.startFullscreen);
           if (prefs.privacy) setPrivacy(prefs.privacy);
+          if (prefs.update) setUpdateSettings(prefs.update);
           const loadedScope = prefs.collectionScope || "all";
           const loadedShelf = loadedScope === "shelf" ? (prefs.collectionBookshelfId || "") : "";
           lastSavedScopeRef.current = { scope: loadedScope, bookshelfId: loadedShelf };
@@ -258,6 +267,27 @@ export function App() {
         .catch((error) => {
           console.warn("[window] isFullscreen failed", normalizeApiError(error).message);
         });
+
+      if (typeof api.window.getAppVersion === "function") {
+        void api.window
+          .getAppVersion()
+          .then((ver) => {
+            if (ver) setAppVersion(ver);
+          })
+          .catch((error) => {
+            console.debug("[updater] getAppVersion failed", normalizeApiError(error).message);
+          });
+      }
+      if (typeof api.window.getPendingUpdate === "function") {
+        void api.window
+          .getPendingUpdate()
+          .then((pending) => {
+            if (pending) setPendingUpdate(pending);
+          })
+          .catch((error) => {
+            console.debug("[updater] getPendingUpdate failed", normalizeApiError(error).message);
+          });
+      }
 
       void api.window.reportFirstPaint().catch((error) => {
         console.warn("[window] reportFirstPaint failed", normalizeApiError(error).message);
@@ -362,6 +392,7 @@ export function App() {
       bus.on("session:scalingFailed", showScalingFailure),
       bus.on("enhancement:progress", (progress) => updateEnhancementProgress(progress)),
       bus.on("window:fullscreenChanged", (next) => setIsFullscreen(next)),
+      bus.on("updater:progress", (progress) => setUpdateProgress(progress)),
       bus.onNativeFileDrop((drop) => {
         void processDroppedPathsRef.current(drop.paths);
       })
@@ -418,6 +449,7 @@ export function App() {
           ui.isCommandPaletteOpen ||
           ui.isStatsOpen ||
           ui.isDiscoverOpen ||
+          ui.isUpdateModalOpen ||
           ui.isThemeOpen ||
           ui.isTrashOpen
         ) {
@@ -451,10 +483,14 @@ export function App() {
     recordSaveFailure,
     selectCollectionScope,
     setActiveTheme,
+    setAppVersion,
     setDisplayTitlePreference,
     setIsFullscreen,
+    setPendingUpdate,
     setRecoveredNotices,
     setStartFullscreen,
+    setUpdateProgress,
+    setUpdateSettings,
     showToast,
     setMetadataQueueError,
     setMetadataQueueSnapshot,
@@ -463,6 +499,34 @@ export function App() {
     updateEnhancementProgress,
     updateMetadataProgress
   ]);
+
+  useEffect(() => {
+    if (!prefsHydrated || hasAutoCheckedUpdateRef.current) return;
+    if (updateSettings.autoCheck === false) return;
+    const checkFn = getLauncherApi().window.checkForUpdates;
+    if (typeof checkFn !== "function") return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled || hasAutoCheckedUpdateRef.current) return;
+      hasAutoCheckedUpdateRef.current = true;
+      void checkFn(false)
+        .then((info) => {
+          if (cancelled) return;
+          if (info?.updateAvailable) {
+            setLatestRelease(info);
+          }
+        })
+        .catch((error) => {
+          console.debug("[updater] silent startup check skipped", normalizeApiError(error).message);
+        });
+    }, 4000);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [prefsHydrated, updateSettings.autoCheck, setLatestRelease]);
 
   useEffect(() => {
     if (!prefsHydrated) return;
@@ -520,6 +584,7 @@ export function App() {
       <DiscoverModal />
       <CommandPalette />
       <TrashModal />
+      <UpdateModal />
       <MetadataQueueBanner />
       <GamepadAndImmersiveControls />
       <FaultRecoveryModal />

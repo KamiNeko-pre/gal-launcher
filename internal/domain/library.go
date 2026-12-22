@@ -159,6 +159,28 @@ func NormalizePrivacySettings(in PrivacySettings) PrivacySettings {
 	return in
 }
 
+// UpdateSettings controls in-app update checking and optional custom GitHub mirror prefix.
+type UpdateSettings struct {
+	AutoCheck        *bool  `json:"autoCheck,omitempty"`        // nil defaults to true
+	IgnoredVersion   string `json:"ignoredVersion,omitempty"`   // version/tag skipped by user
+	CustomMirrorBase string `json:"customMirrorBase,omitempty"` // optional custom proxy prefix
+}
+
+// AutoCheckEnabled reports whether startup silent update checking is enabled (defaults to true).
+func (u UpdateSettings) AutoCheckEnabled() bool {
+	if u.AutoCheck == nil {
+		return true
+	}
+	return *u.AutoCheck
+}
+
+// NormalizeUpdateSettings trims whitespace on string fields while preserving AutoCheck tri-state.
+func NormalizeUpdateSettings(in UpdateSettings) UpdateSettings {
+	in.IgnoredVersion = strings.TrimSpace(in.IgnoredVersion)
+	in.CustomMirrorBase = strings.TrimSpace(in.CustomMirrorBase)
+	return in
+}
+
 // MachinePreferences holds machine-local preferences (never exported in portable backups).
 type MachinePreferences struct {
 	ThemeID               string              `json:"themeId,omitempty"`
@@ -169,6 +191,7 @@ type MachinePreferences struct {
 	Privacy               PrivacySettings     `json:"privacy,omitempty"`
 	MetadataProviders     ProviderSettings    `json:"metadataProviders"`
 	Integration           IntegrationSettings `json:"integrationSettings,omitempty"`
+	Update                UpdateSettings      `json:"update,omitempty"`
 }
 
 // SavePathCandidate describes a discovered Galgame save location with engine/confidence metadata.

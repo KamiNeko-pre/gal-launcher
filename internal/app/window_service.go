@@ -8,9 +8,17 @@ import (
 	"strings"
 
 	"gal-launcher-v2/internal/domain"
+	"gal-launcher-v2/internal/updater"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// UpdateSettingsPatch supports partial updates to update preferences without clobbering other fields.
+type UpdateSettingsPatch struct {
+	AutoCheck        *bool   `json:"autoCheck,omitempty"`
+	IgnoredVersion   *string `json:"ignoredVersion,omitempty"`
+	CustomMirrorBase *string `json:"customMirrorBase,omitempty"`
+}
 
 // MachinePreferencesPatch supports partial updates from the settings UI.
 type MachinePreferencesPatch struct {
@@ -22,6 +30,7 @@ type MachinePreferencesPatch struct {
 	Privacy               *domain.PrivacySettings     `json:"privacy,omitempty"`
 	MetadataProviders     *domain.ProviderSettings    `json:"metadataProviders,omitempty"`
 	Integration           *domain.IntegrationSettings `json:"integrationSettings,omitempty"`
+	Update                *UpdateSettingsPatch        `json:"update,omitempty"`
 }
 
 // ProviderSettingsResponse matches frontend WindowServiceAPI.getProviderSettings.
@@ -109,6 +118,21 @@ func (s *WindowService) SetMachinePreferences(patch MachinePreferencesPatch) (do
 		if patch.Integration != nil {
 			current.Integration = *patch.Integration
 		}
+		if patch.Update != nil {
+			if patch.Update.AutoCheck != nil {
+				v := *patch.Update.AutoCheck
+				current.Update.AutoCheck = &v
+			}
+			if patch.Update.IgnoredVersion != nil {
+				current.Update.IgnoredVersion = strings.TrimSpace(*patch.Update.IgnoredVersion)
+			}
+			if patch.Update.CustomMirrorBase != nil {
+				current.Update.CustomMirrorBase = updater.NormalizeMirrorPrefix(*patch.Update.CustomMirrorBase)
+			}
+		}
+	}
+	if patch.Update != nil && patch.Update.CustomMirrorBase != nil && strings.TrimSpace(*patch.Update.CustomMirrorBase) != "" && updater.NormalizeMirrorPrefix(*patch.Update.CustomMirrorBase) == "" {
+		return domain.MachinePreferences{}, domain.NewError(domain.ErrValidation, "自定义镜像地址须以 http:// 或 https:// 开头")
 	}
 	if patch.MetadataProviders != nil {
 		return maskedPreferences(repo.UpdateProviderPreferences(s.c.Context(), apply))
@@ -258,4 +282,66 @@ func (s *WindowService) OpenPath(targetPath string) error {
 func (s *WindowService) ReportFirstPaint() error {
 	s.c.RecordPerfMark("first-paint-ack")
 	return nil
+}
+
+// GetAppVersion returns the running launcher version string.
+func (s *WindowService) GetAppVersion() string {
+	if s.c.Updater != nil {
+		if v := s.c.Updater.CurrentVersion(); v != "" {
+			return v
+		}
+	}
+	return updater.NormalizeVersion(s.c.cfg.Version)
+}
+
+func (s *WindowService) customUpdateMirror() string {
+	repo, bErr := s.c.requireRepo()
+	if bErr != nil || repo == nil {
+		return ""
+	}
+	prefs, err := repo.GetMachinePreferences(s.c.Context())
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(prefs.Update.CustomMirrorBase)
+}
+
+// CheckForUpdates checks GitHub Releases (with domestic mirror fallbacks) for a newer version.
+func (s *WindowService) CheckForUpdates(_ bool) (updater.ReleaseInfo, error) {
+	if s.c.Updater == nil {
+		return updater.ReleaseInfo{}, domain.NewError(domain.ErrIO, "更新服务尚未初始化")
+	}
+	return s.c.Updater.CheckForUpdates(s.c.Context(), s.customUpdateMirror())
+}
+
+// DownloadUpdate downloads, SHA-256 verifies, and stages the update executable.
+func (s *WindowService) DownloadUpdate(info updater.ReleaseInfo) (updater.DownloadResult, error) {
+	if s.c.Updater == nil {
+		return updater.DownloadResult{}, domain.NewError(domain.ErrIO, "更新服务尚未初始化")
+	}
+	return s.c.Updater.DownloadUpdate(s.c.Context(), info, s.customUpdateMirror())
+}
+
+// CancelUpdateDownload cancels an in-flight update download.
+func (s *WindowService) CancelUpdateDownload() bool {
+	if s.c.Updater == nil {
+		return false
+	}
+	return s.c.Updater.CancelDownload()
+}
+
+// GetPendingUpdate returns an already downloaded & verified staged update, if present.
+func (s *WindowService) GetPendingUpdate() *updater.DownloadResult {
+	if s.c.Updater == nil {
+		return nil
+	}
+	return s.c.Updater.PendingDownload()
+}
+
+// ApplyUpdateAndRestart atomically swaps the running executable with the verified staged copy and relaunches.
+func (s *WindowService) ApplyUpdateAndRestart(stagedExePath string) (updater.ApplyResult, error) {
+	if s.c.Updater == nil {
+		return updater.ApplyResult{}, domain.NewError(domain.ErrIO, "更新服务尚未初始化")
+	}
+	return s.c.Updater.ApplyAndRestart(stagedExePath)
 }

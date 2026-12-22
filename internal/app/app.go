@@ -20,6 +20,7 @@ import (
 	"gal-launcher-v2/internal/netclient"
 	"gal-launcher-v2/internal/session"
 	"gal-launcher-v2/internal/storage"
+	"gal-launcher-v2/internal/updater"
 	"gal-launcher-v2/internal/win32"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -43,6 +44,7 @@ type Config struct {
 	IconExtractor    launcher.IconExtractor
 	MagpieBridge     integration.MagpieBridge
 	HTTPDoer         integration.HTTPDoer
+	Updater          *updater.Manager
 	NextAssetHandler http.Handler
 	RecycleFn        func(string) error
 	SkipStartupAsync bool
@@ -69,6 +71,7 @@ type Container struct {
 	Sessions      *session.Manager
 	ISO           *iso.LifecycleManager
 	Tools         *integration.ToolManager
+	Updater       *updater.Manager
 	MagpieBridge  integration.MagpieBridge
 	emitter       EventEmitter
 	dialogs       DialogProvider

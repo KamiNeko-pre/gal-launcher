@@ -8,5 +8,12 @@
   "frontend:dev:serverUrl": "auto",
   "author": {
     "name": "Gal Launcher"
+  },
+  "info": {
+    "companyName": "Gal Launcher",
+    "productName": "Gal Launcher",
+    "productVersion": "2.0.0",
+    "copyright": "MIT License",
+    "comments": "Visual novel & Galgame desktop library launcher"
   }
 }

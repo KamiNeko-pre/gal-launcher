@@ -6,7 +6,8 @@ import type {
   MetadataQueueProgress,
   PlaySessionEndedEvent,
   RecoveredSession,
-  SessionObservation
+  SessionObservation,
+  UpdateProgressEvent
 } from "../domain/types";
 
 export interface NativeFileDropPayload {
@@ -46,6 +47,7 @@ export interface LauncherEventMap {
   "import:scanProgress": LaunchScanProgress;
   "enhancement:progress": EnhancementToolProgress;
   "window:fullscreenChanged": boolean;
+  "updater:progress": UpdateProgressEvent;
   "iso:releasePending": { leaseId: string; error: string };
   "native:fileDrop": NativeFileDropPayload;
 }

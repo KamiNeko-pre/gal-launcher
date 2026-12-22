@@ -405,6 +405,22 @@ export namespace app {
 	        this.path = source["path"];
 	    }
 	}
+	export class UpdateSettingsPatch {
+	    autoCheck?: boolean;
+	    ignoredVersion?: string;
+	    customMirrorBase?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateSettingsPatch(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoCheck = source["autoCheck"];
+	        this.ignoredVersion = source["ignoredVersion"];
+	        this.customMirrorBase = source["customMirrorBase"];
+	    }
+	}
 	export class MachinePreferencesPatch {
 	    themeId?: string;
 	    displayLanguage?: string;
@@ -414,6 +430,7 @@ export namespace app {
 	    privacy?: domain.PrivacySettings;
 	    metadataProviders?: domain.ProviderSettings;
 	    integrationSettings?: domain.IntegrationSettings;
+	    update?: UpdateSettingsPatch;
 	
 	    static createFrom(source: any = {}) {
 	        return new MachinePreferencesPatch(source);
@@ -429,6 +446,7 @@ export namespace app {
 	        this.privacy = this.convertValues(source["privacy"], domain.PrivacySettings);
 	        this.metadataProviders = this.convertValues(source["metadataProviders"], domain.ProviderSettings);
 	        this.integrationSettings = this.convertValues(source["integrationSettings"], domain.IntegrationSettings);
+	        this.update = this.convertValues(source["update"], UpdateSettingsPatch);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2375,6 +2393,22 @@ export namespace domain {
 	}
 	
 	
+	export class UpdateSettings {
+	    autoCheck?: boolean;
+	    ignoredVersion?: string;
+	    customMirrorBase?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.autoCheck = source["autoCheck"];
+	        this.ignoredVersion = source["ignoredVersion"];
+	        this.customMirrorBase = source["customMirrorBase"];
+	    }
+	}
 	export class ProviderSettings {
 	    disabled: string[];
 	    priority: Record<string, number>;
@@ -2430,6 +2464,7 @@ export namespace domain {
 	    privacy?: PrivacySettings;
 	    metadataProviders: ProviderSettings;
 	    integrationSettings?: IntegrationSettings;
+	    update?: UpdateSettings;
 	
 	    static createFrom(source: any = {}) {
 	        return new MachinePreferences(source);
@@ -2445,6 +2480,7 @@ export namespace domain {
 	        this.privacy = this.convertValues(source["privacy"], PrivacySettings);
 	        this.metadataProviders = this.convertValues(source["metadataProviders"], ProviderSettings);
 	        this.integrationSettings = this.convertValues(source["integrationSettings"], IntegrationSettings);
+	        this.update = this.convertValues(source["update"], UpdateSettings);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3003,6 +3039,7 @@ export namespace domain {
 		    return a;
 		}
 	}
+	
 
 }
 
@@ -3269,6 +3306,103 @@ export namespace storage {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace updater {
+	
+	export class ApplyResult {
+	    applied: boolean;
+	    restarting: boolean;
+	    manualRequired?: boolean;
+	    downloadDir?: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplyResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.applied = source["applied"];
+	        this.restarting = source["restarting"];
+	        this.manualRequired = source["manualRequired"];
+	        this.downloadDir = source["downloadDir"];
+	        this.message = source["message"];
+	    }
+	}
+	export class DownloadResult {
+	    version: string;
+	    tagName: string;
+	    archivePath: string;
+	    stagedExePath: string;
+	    downloadDir: string;
+	    sha256: string;
+	    stagedExeSha256?: string;
+	    sourceLabel: string;
+	    canAutoReplace: boolean;
+	    manualOnlyReason?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DownloadResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.tagName = source["tagName"];
+	        this.archivePath = source["archivePath"];
+	        this.stagedExePath = source["stagedExePath"];
+	        this.downloadDir = source["downloadDir"];
+	        this.sha256 = source["sha256"];
+	        this.stagedExeSha256 = source["stagedExeSha256"];
+	        this.sourceLabel = source["sourceLabel"];
+	        this.canAutoReplace = source["canAutoReplace"];
+	        this.manualOnlyReason = source["manualOnlyReason"];
+	    }
+	}
+	export class ReleaseInfo {
+	    currentVersion: string;
+	    latestVersion: string;
+	    tagName: string;
+	    name: string;
+	    publishedAt?: string;
+	    notes?: string;
+	    releaseUrl: string;
+	    assetName: string;
+	    downloadUrl: string;
+	    sha256?: string;
+	    size?: number;
+	    updateAvailable: boolean;
+	    checkedSource?: string;
+	    checkedAt: string;
+	    canAutoReplace: boolean;
+	    executableDir?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReleaseInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.tagName = source["tagName"];
+	        this.name = source["name"];
+	        this.publishedAt = source["publishedAt"];
+	        this.notes = source["notes"];
+	        this.releaseUrl = source["releaseUrl"];
+	        this.assetName = source["assetName"];
+	        this.downloadUrl = source["downloadUrl"];
+	        this.sha256 = source["sha256"];
+	        this.size = source["size"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.checkedSource = source["checkedSource"];
+	        this.checkedAt = source["checkedAt"];
+	        this.canAutoReplace = source["canAutoReplace"];
+	        this.executableDir = source["executableDir"];
+	    }
 	}
 
 }

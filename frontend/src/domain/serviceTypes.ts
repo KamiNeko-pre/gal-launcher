@@ -678,6 +678,72 @@ export interface SavePathCandidate {
   confidence: "high" | "medium" | "low";
 }
 
+export interface UpdateSettings {
+  autoCheck?: boolean;
+  ignoredVersion?: string;
+  customMirrorBase?: string;
+}
+
+export interface AppReleaseInfo {
+  currentVersion: string;
+  latestVersion: string;
+  tagName: string;
+  name: string;
+  publishedAt?: string;
+  notes?: string;
+  releaseUrl: string;
+  assetName: string;
+  downloadUrl: string;
+  sha256?: string;
+  size?: number;
+  updateAvailable: boolean;
+  checkedSource?: string;
+  checkedAt: string;
+  canAutoReplace: boolean;
+  executableDir?: string;
+}
+
+export type UpdateProgressStage =
+  | "checking"
+  | "downloading"
+  | "verifying"
+  | "extracting"
+  | "ready"
+  | "error"
+  | "cancelled";
+
+export interface UpdateProgressEvent {
+  stage: UpdateProgressStage;
+  sourceLabel?: string;
+  attempt?: number;
+  totalSources?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  percent?: number;
+  message?: string;
+}
+
+export interface UpdateDownloadResult {
+  version: string;
+  tagName: string;
+  archivePath: string;
+  stagedExePath: string;
+  downloadDir: string;
+  sha256: string;
+  stagedExeSha256?: string;
+  sourceLabel: string;
+  canAutoReplace: boolean;
+  manualOnlyReason?: string;
+}
+
+export interface UpdateApplyResult {
+  applied: boolean;
+  restarting: boolean;
+  manualRequired?: boolean;
+  downloadDir?: string;
+  message: string;
+}
+
 export interface MachinePreferences {
   themeId?: ThemeId;
   displayLanguage?: DisplayTitlePreference;
@@ -686,6 +752,7 @@ export interface MachinePreferences {
   collectionBookshelfId?: string;
   privacy?: PrivacySettings;
   integrationSettings?: IntegrationSettings;
+  update?: UpdateSettings;
 }
 
 export interface SoftDeleteResult {

@@ -24,7 +24,10 @@ import (
 	"gal-launcher-v2/internal/netclient"
 	"gal-launcher-v2/internal/session"
 	"gal-launcher-v2/internal/storage"
+	"gal-launcher-v2/internal/updater"
 	"gal-launcher-v2/internal/win32"
+
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func (c *Container) initSubsystems(cfg Config, cacheLimitBytes int64) error {
@@ -100,6 +103,27 @@ func (c *Container) initSubsystems(cfg Config, cacheLimitBytes int64) error {
 		HTTPClient:           toolHTTPDoer,
 		PrepareLocaleRuntime: integration.DefaultPrepareLocaleRuntime,
 	})
+
+	if cfg.Updater != nil {
+		c.Updater = cfg.Updater
+	} else {
+		c.Updater = updater.NewManager(updater.Config{
+			CurrentVersion: cfg.Version,
+			UpdatesDir:     filepath.Join(c.userDataDir, "updates"),
+			HTTPClient:     toolHTTPDoer,
+			OnProgress: func(ev updater.ProgressEvent) {
+				c.emitter.Emit("updater:progress", ev)
+			},
+			HasActiveSessionsFn: func() bool {
+				return c.Sessions != nil && len(c.Sessions.ActiveSessions()) > 0
+			},
+			RequestQuitFn: func() {
+				if ctx := c.wailsContext(); ctx != nil {
+					wailsruntime.Quit(ctx)
+				}
+			},
+		})
+	}
 
 	return c.wireRepoSubsystems(c.Repo)
 }

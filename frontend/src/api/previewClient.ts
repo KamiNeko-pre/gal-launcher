@@ -621,7 +621,29 @@ export function createPreviewLauncherApi(initialGames: Game[] = []): LauncherAPI
           window.open(trimmed, "_blank", "noopener,noreferrer");
         }
       },
-      reportFirstPaint: async () => undefined
+      reportFirstPaint: async () => undefined,
+      getAppVersion: async () => "2.0.0",
+      checkForUpdates: async () => ({
+        currentVersion: "2.0.0",
+        latestVersion: "2.0.0",
+        tagName: "v2.0.0",
+        name: "Gal Launcher v2.0.0",
+        releaseUrl: "https://github.com/KamiNeko-pre/gal-launcher/releases/latest",
+        assetName: "Gal-Launcher-2.0.0-win-x64.zip",
+        downloadUrl: "https://github.com/KamiNeko-pre/gal-launcher/releases/download/v2.0.0/Gal-Launcher-2.0.0-win-x64.zip",
+        updateAvailable: false,
+        checkedSource: "预览模式",
+        checkedAt: new Date().toISOString(),
+        canAutoReplace: false
+      }),
+      downloadUpdate: async () => {
+        throw new ApiError("预览模式不支持下载更新", { code: "PREVIEW_UNSUPPORTED" });
+      },
+      cancelUpdateDownload: async () => false,
+      getPendingUpdate: async () => null,
+      applyUpdateAndRestart: async () => {
+        throw new ApiError("预览模式不支持重启更新", { code: "PREVIEW_UNSUPPORTED" });
+      }
     }
   };
 }

@@ -8,6 +8,7 @@ import { useUiStore, type SettingsSection } from "../../stores/uiStore";
 import { defaultTheme, themePresets } from "../../themes/themeRegistry";
 import { runLegacyImportWithFeedback, runPortableExportWithFeedback, runPortableImportWithFeedback } from "../trash-backup/TrashModal";
 import { SupportExport } from "./SupportExport";
+import { UpdateSettingsSection } from "./UpdateSettingsSection";
 import { CacheSettingsSection } from "./CacheSettingsSection";
 import { CloudSyncSettingsSection } from "./CloudSyncSettingsSection";
 import { EnhancementToolsSection } from "./EnhancementToolsSection";
@@ -415,6 +416,7 @@ export function SettingsModal() {
                 </div>
               </div>
 
+              <UpdateSettingsSection />
               <SupportExport />
               <CacheSettingsSection />
 

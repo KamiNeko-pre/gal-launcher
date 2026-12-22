@@ -209,7 +209,13 @@ export function createWailsLauncherApi(goRoot: RawGoRoot): LauncherAPI {
       },
       resetUnreadableProviderCredentials: (confirmed) => call("WindowService", "ResetUnreadableProviderCredentials", confirmed),
       exportSupportSummary: () => call("WindowService", "ExportSupportSummary"),
-      reportFirstPaint: () => call("WindowService", "ReportFirstPaint")
+      reportFirstPaint: () => call("WindowService", "ReportFirstPaint"),
+      getAppVersion: () => call("WindowService", "GetAppVersion"),
+      checkForUpdates: (manual) => call("WindowService", "CheckForUpdates", manual),
+      downloadUpdate: (info) => call("WindowService", "DownloadUpdate", info),
+      cancelUpdateDownload: () => call("WindowService", "CancelUpdateDownload"),
+      getPendingUpdate: () => call("WindowService", "GetPendingUpdate"),
+      applyUpdateAndRestart: (stagedExePath) => call("WindowService", "ApplyUpdateAndRestart", stagedExePath)
     }
   };
 }

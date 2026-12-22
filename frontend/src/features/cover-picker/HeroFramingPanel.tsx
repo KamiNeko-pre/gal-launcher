@@ -28,6 +28,7 @@ export function HeroFramingPanel({ game }: HeroFramingPanelProps) {
   const [focalY, setFocalY] = useState<number>(savedY);
   const [saving, setSaving] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
 
@@ -36,6 +37,10 @@ export function HeroFramingPanel({ game }: HeroFramingPanelProps) {
     setFocalX(savedX);
     setFocalY(savedY);
   }, [game.id, savedFit, savedX, savedY]);
+
+  useEffect(() => {
+    setPreviewFailed(false);
+  }, [game.id, previewSrc]);
 
   if (!previewSrc) return null;
 
@@ -63,10 +68,11 @@ export function HeroFramingPanel({ game }: HeroFramingPanelProps) {
       });
       showToast(toastMsg);
     } catch (err) {
+      setFitMode(savedFit);
       pushErrorNotice({
         severity: "modal",
         title: "保存主图构图失败",
-        guidance: "原有构图设置未丢失，请稍后重试。",
+        guidance: "原有构图设置未丢失，已恢复当前模式，请稍后重试。",
         details: normalizeApiError(err).message,
         actionLabel: "重试保存",
         onRecover: () => persistFraming(nextFit, nextX, nextY, toastMsg)
@@ -184,17 +190,43 @@ export function HeroFramingPanel({ game }: HeroFramingPanelProps) {
             onPointerCancel={handleStagePointerUp}
             onKeyDown={handleStageKeyDown}
           >
-            <img
-              src={previewSrc}
-              alt="当前主图构图预览"
-              draggable={false}
-              style={{ objectFit: "cover", objectPosition: `${focalX}% ${focalY}%` }}
-            />
-            <span
-              className="hero-framing-reticle"
-              aria-hidden="true"
-              style={{ left: `${focalX}%`, top: `${focalY}%` }}
-            />
+            {previewFailed ? (
+              <div
+                className="hero-framing-broken"
+                role="alert"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  padding: 12,
+                  textAlign: "center",
+                  fontSize: 12,
+                  opacity: 0.9
+                }}
+              >
+                <strong>预览图加载失败</strong>
+                <span>当前主图无法读取或已损坏，请在上方重新搜索或选择/拖入本地图片。</span>
+              </div>
+            ) : (
+              <>
+                <img
+                  src={previewSrc}
+                  alt="当前主图构图预览"
+                  draggable={false}
+                  style={{ objectFit: "cover", objectPosition: `${focalX}% ${focalY}%` }}
+                  onError={() => setPreviewFailed(true)}
+                />
+                <span
+                  className="hero-framing-reticle"
+                  aria-hidden="true"
+                  style={{ left: `${focalX}%`, top: `${focalY}%` }}
+                />
+              </>
+            )}
           </div>
 
           <div className="hero-framing-controls">

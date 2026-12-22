@@ -146,6 +146,8 @@ export function DetailSheet() {
       applyAuthoritativeGame(updated);
       if (updated.bgmRatingStatus === "success" && updated.bgmScore) {
         showToast(`已更新 Bangumi 评分：${updated.bgmScore.toFixed(1)}`);
+      } else if (updated.bgmRatingStatus === "success") {
+        showToast("Bangumi 已匹配到条目，但当前暂无评分");
       } else if (updated.bgmRatingStatus === "no_match") {
         showToast("未在 Bangumi 匹配到该作品评分，可尝试核对原名后重查");
       }
@@ -167,6 +169,11 @@ export function DetailSheet() {
     try {
       const res = await getLauncherApi().metadata.openBangumi(game.id);
       if (res.game) applyAuthoritativeGame(res.game);
+      if (res.matched === false) {
+        showToast(res.error || "未找到对应的 Bangumi 条目");
+      } else if (!res.url && res.error) {
+        showToast(res.error);
+      }
     } catch (error) {
       pushErrorNotice({
         title: "Bangumi 页面未能打开",
@@ -615,8 +622,24 @@ export function DetailSheet() {
       return;
     }
     try {
-      await softDeleteGames([game.id], "user-delete");
+      const result = await softDeleteGames([game.id], "user-delete");
       setDeletePending(false);
+      if (result.removed.length === 0 || result.skipped.length > 0 || result.missing.length > 0) {
+        const reasons = [
+          ...result.skipped.map((item) => `已跳过（${item.id === game.id ? shownTitle : item.id}）：${item.reason}`),
+          ...result.missing.map((item) => `未找到（${item.id === game.id ? shownTitle : item.id}）：${item.reason}`)
+        ];
+        pushErrorNotice({
+          severity: "modal",
+          title: result.removed.length === 0 ? `未能将「${shownTitle}」移入最近移除` : "移入最近移除部分未完成",
+          guidance:
+            result.removed.length === 0
+              ? "游戏记录未被移除。如游戏正在运行，请先退出游戏后再试。"
+              : `已移除 ${result.removed.length} 部，另有 ${result.skipped.length + result.missing.length} 项未能移除。`,
+          details: reasons.join("\n") || "后端未移除目标作品。"
+        });
+        return;
+      }
       setIsInfoOpen(false);
       showToast(`已将「${shownTitle}」移入最近移除（保留 30 天）`);
     } catch (error) {
@@ -938,6 +961,7 @@ export function DetailSheet() {
               game={game}
               totalSeconds={totalSeconds}
               isRunning={isRunning}
+              sessionId={activeSession?.sessionId || game.currentSessionId || undefined}
               monitoringState={activeSession?.monitoringState || game.currentSessionMonitoringState}
               frozenReason={activeSession?.reason}
             />

@@ -904,16 +904,26 @@ func (m *Manager) ApplyAndRestart(stagedExePath string) (ApplyResult, error) {
 	}
 	if err := os.Rename(newPath, exePath); err != nil {
 		// Roll back immediately so the original executable stays intact.
-		_ = os.Rename(oldPath, exePath)
+		rbErr := os.Rename(oldPath, exePath)
 		_ = os.Remove(newPath)
+		if rbErr != nil {
+			return ApplyResult{}, fmt.Errorf("写入新版本程序失败（%w），且自动恢复原程序失败（%v）。原程序仍保留在 %s，请手动将其重命名回 %s", err, rbErr, oldPath, exePath)
+		}
 		return ApplyResult{}, fmt.Errorf("写入新版本程序失败，已自动恢复原程序: %w", err)
 	}
 
 	waitArg := fmt.Sprintf("--wait-pid=%d", os.Getpid())
 	if err := m.cfg.LaunchProcessFn(exePath, []string{waitArg}); err != nil {
 		// Roll back executable swap if relaunch fails.
-		_ = os.Rename(exePath, newPath)
-		_ = os.Rename(oldPath, exePath)
+		moveErr := os.Rename(exePath, newPath)
+		rbErr := os.Rename(oldPath, exePath)
+		if rbErr != nil {
+			if moveErr != nil {
+				return ApplyResult{}, fmt.Errorf("启动新版本程序失败（%w），且移出新版失败（%v）、恢复原程序失败（%v）。原程序备份位于 %s，请手动将其重命名回 %s", err, moveErr, rbErr, oldPath, exePath)
+			}
+			_ = os.Remove(newPath)
+			return ApplyResult{}, fmt.Errorf("启动新版本程序失败（%w），且自动恢复原程序失败（%v）。原程序备份位于 %s，请手动将其重命名回 %s", err, rbErr, oldPath, exePath)
+		}
 		_ = os.Remove(newPath)
 		return ApplyResult{}, fmt.Errorf("启动新版本程序失败，已恢复原程序: %w", err)
 	}

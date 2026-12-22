@@ -113,6 +113,20 @@ func (c *BangumiClient) LookupRating(
 				}
 				return RatingPatchForMatch(subj.ID, subj.Rating.Score, subj.Rating.Total, rank, now), out
 			}
+			// Subject exists and has no rating votes yet; preserve the valid BgmID
+			// instead of falling through to search and risking resetting BgmID to 0.
+			id := subj.ID
+			checked := now.UTC().Format(time.RFC3339Nano)
+			status := domain.BgmRatingSuccess
+			empty := ""
+			return domain.GamePatch{
+				Mode:                   domain.PatchModeSystem,
+				BgmID:                  &id,
+				BgmRatingStatus:        &status,
+				BgmRatingCheckedAt:     &checked,
+				BgmRatingLastAttemptAt: &checked,
+				BgmRatingNextRetryAt:   &empty,
+			}, out
 		} else if out.Status != domain.NetStatusNoMatch {
 			if out.Status == domain.NetStatusCancelled {
 				return domain.GamePatch{}, out
@@ -127,7 +141,11 @@ func (c *BangumiClient) LookupRating(
 		queries = queries[:8]
 	}
 	if len(queries) == 0 {
-		return RatingPatchForNoMatch(now), netclient.Outcome{Status: domain.NetStatusNoMatch}
+		patch := RatingPatchForNoMatch(now)
+		if game.BgmID != nil && *game.BgmID > 0 {
+			patch.BgmID = nil
+		}
+		return patch, netclient.Outcome{Status: domain.NetStatusNoMatch}
 	}
 
 	const exactConfidenceStop = 1.25
@@ -198,7 +216,11 @@ func (c *BangumiClient) LookupRating(
 	}
 
 	if best == nil || best.Confidence < 0.72 || best.Score <= 0 || best.ScoreCount < 1 {
-		return RatingPatchForNoMatch(now), netclient.Outcome{Status: domain.NetStatusNoMatch}
+		patch := RatingPatchForNoMatch(now)
+		if game.BgmID != nil && *game.BgmID > 0 {
+			patch.BgmID = nil
+		}
+		return patch, netclient.Outcome{Status: domain.NetStatusNoMatch}
 	}
 	return RatingPatchForMatch(best.ID, best.Score, best.ScoreCount, best.Rank, now), netclient.Outcome{Status: domain.NetStatusSuccess}
 }
@@ -324,37 +346,10 @@ func ToBangumiPatch(
 		title = CleanText(subj.Name)
 	}
 	origTitle := CleanText(subj.Name)
+	src := "bangumi"
+	srcID := strconv.Itoa(subj.ID)
 	descOrig := StripMarkup(subj.Summary)
-	descHash := HashDescription(descOrig)
-
-	var transOut TranslationOutcome
-	if !domain.CanProviderServe(settings, "bangumi", domain.CapabilityTranslation) {
-		transOut = TranslationOutcome{
-			Text: descOrig, Original: descOrig, DescriptionZh: game.DescriptionZh,
-			SourceHash: descHash, Status: domain.TranslationEmpty, UpdatedAt: now.UTC().Format(time.RFC3339),
-		}
-	} else if !forceTranslation && game.DescriptionSourceHash == descHash && game.DescriptionZh != "" {
-		transOut = TranslationOutcome{
-			Text: game.DescriptionZh, Original: descOrig, DescriptionZh: game.DescriptionZh,
-			SourceHash: descHash, Status: domain.TranslationSuccess, UpdatedAt: now.UTC().Format(time.RFC3339),
-		}
-	} else if translator != nil {
-		transOut = translator.TranslateDescription(ctx, settings, "bangumi", descOrig, game.DescriptionZh, forceTranslation)
-	} else {
-		transOut = TranslationOutcome{
-			Text: descOrig, Original: descOrig, DescriptionZh: game.DescriptionZh,
-			SourceHash: descHash, Status: domain.TranslationFailed, UpdatedAt: now.UTC().Format(time.RFC3339),
-		}
-	}
-
-	displayDesc := transOut.DescriptionZh
-	if displayDesc == "" || transOut.Status == domain.TranslationEmpty || transOut.Status == domain.TranslationFailed {
-		if transOut.Status == domain.TranslationFailed && game.DescriptionZh != "" {
-			displayDesc = game.DescriptionZh
-		} else {
-			displayDesc = descOrig
-		}
-	}
+	displayDesc, descHash, transOut := resolveRebindDescription(ctx, game, src, srcID, "bangumi", descOrig, settings, translator, forceTranslation, now)
 
 	var loc *domain.LocalizedTitles
 	if CleanText(subj.NameCN) != "" {
@@ -368,8 +363,6 @@ func ToBangumiPatch(
 		aliases = append(aliases, domain.TitleAlias{Title: CleanText(subj.NameCN), Language: "zh"})
 	}
 
-	src := "bangumi"
-	srcID := strconv.Itoa(subj.ID)
 	conf := confidence
 	updatedAt := now.UTC().Format(time.RFC3339)
 

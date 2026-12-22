@@ -11,8 +11,64 @@ import (
 	"time"
 
 	"gal-launcher-v2/internal/domain"
+	"gal-launcher-v2/internal/session"
 	"gal-launcher-v2/internal/storage"
 )
+
+const defaultAutoBackupShutdownTimeout = 5 * time.Second
+
+func (c *Container) emitISOReleasePendingIfNeeded(leaseID string, res domain.ISOReleaseResult) {
+	if !res.Released && !res.Blocked && !res.RetryScheduled && strings.TrimSpace(res.Error) != "" {
+		c.emitter.Emit("iso:releasePending", map[string]any{
+			"leaseId": leaseID,
+			"error":   res.Error,
+		})
+	}
+}
+
+func (c *Container) emitSessionRecoveryOutcome(report session.RecoveryReport, recErr error) {
+	if recErr != nil {
+		msg := "游玩会话崩溃恢复失败：" + recErr.Error()
+		if report.JournalDamaged && strings.TrimSpace(report.JournalError) != "" {
+			msg += "（日志损坏：" + strings.TrimSpace(report.JournalError) + "）"
+		}
+		c.emitter.Emit("session:recoveryFailed", map[string]any{
+			"message":        msg,
+			"journalDamaged": report.JournalDamaged,
+		})
+	} else if report.JournalDamaged {
+		msg := "游玩日志已损坏，部分未结算会话无法自动恢复"
+		if strings.TrimSpace(report.JournalError) != "" {
+			msg += "：" + strings.TrimSpace(report.JournalError)
+		}
+		c.emitter.Emit("session:recoveryFailed", map[string]any{
+			"message":        msg,
+			"journalDamaged": true,
+		})
+	}
+	if len(report.RecoveredSessions) > 0 {
+		c.emitter.Emit("session:recovered", report.RecoveredSessions)
+	}
+}
+
+func (c *Container) waitAutoBackups(timeout time.Duration) bool {
+	if timeout <= 0 {
+		timeout = defaultAutoBackupShutdownTimeout
+	}
+	done := make(chan struct{})
+	go func() {
+		c.autoBackupWG.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	}
+}
 
 func libraryOpenError(path string, err error) *domain.DomainError {
 	var de *domain.DomainError
@@ -33,9 +89,13 @@ func (c *Container) tryReopenRepo() (*storage.Repository, *domain.DomainError) {
 		c.blockedErr = libraryOpenError(c.dbPath, err)
 		return nil, c.blockedErr
 	}
+	if err := c.wireRepoSubsystems(repo); err != nil {
+		_ = repo.Close()
+		c.blockedErr = libraryOpenError(c.dbPath, err)
+		return nil, c.blockedErr
+	}
 	c.Repo = repo
 	c.blockedErr = nil
-	_ = c.wireRepoSubsystems(repo)
 	return repo, nil
 }
 
@@ -73,18 +133,19 @@ func (c *Container) archiveCorruptAndResetRepo() (*storage.Repository, error) {
 	return repo, nil
 }
 
-// BeforeClose snapshots active sessions and runs safe ISO cleanup before exit.
+// BeforeClose snapshots active sessions, waits briefly for exit auto-backups, and runs safe ISO cleanup before exit.
 func (c *Container) BeforeClose(ctx context.Context) bool {
 	if c.Sessions != nil {
 		_ = c.Sessions.ShutdownSnapshot()
 	}
+	_ = c.waitAutoBackups(defaultAutoBackupShutdownTimeout)
 	if c.ISO != nil {
 		_ = c.ISO.BeforeQuit(ctx)
 	}
 	return false
 }
 
-// Shutdown releases SQLite and runtime resources cleanly.
+// Shutdown waits briefly for in-flight exit auto-backups, then releases SQLite and runtime resources cleanly.
 func (c *Container) Shutdown(_ context.Context) {
 	c.scanMu.Lock()
 	if c.scanCancel != nil {
@@ -92,6 +153,7 @@ func (c *Container) Shutdown(_ context.Context) {
 		c.scanCancel = nil
 	}
 	c.scanMu.Unlock()
+	_ = c.waitAutoBackups(defaultAutoBackupShutdownTimeout)
 	c.repoMu.Lock()
 	if c.Repo != nil {
 		_ = c.Repo.Close()

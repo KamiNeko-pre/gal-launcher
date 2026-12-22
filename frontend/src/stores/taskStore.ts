@@ -40,6 +40,7 @@ export interface TaskStoreState {
   metadataQueue: MetadataQueueState;
   enhancementTool: EnhancementTaskState;
   searchDiagnostics: SearchDiagnosticsState;
+  singleImportPendingGameIds: string[];
 
   startBulkScan: (rootPath: string) => void;
   updateBulkScanProgress: (progress: LaunchScanProgress) => void;
@@ -56,6 +57,9 @@ export interface TaskStoreState {
 
   setSearchDiagnostics: (event: SearchDiagnosticsEvent) => void;
   clearSearchDiagnostics: (scope: "cover" | "metadata", gameId?: string) => void;
+
+  trackSingleImportMetadata: (gameId: string) => void;
+  consumeSingleImportMetadata: (gameId: string) => boolean;
 
   reset: () => void;
 }
@@ -95,7 +99,8 @@ const initialState = {
   searchDiagnostics: {
     cover: {} as Record<string, SearchDiagnosticsEvent>,
     metadata: {} as Record<string, SearchDiagnosticsEvent>
-  } as SearchDiagnosticsState
+  } as SearchDiagnosticsState,
+  singleImportPendingGameIds: [] as string[]
 };
 
 function isQueueActive(summary: MetadataQueueSummary): boolean {
@@ -106,7 +111,7 @@ function isQueueActive(summary: MetadataQueueSummary): boolean {
   return processing > 0 || (summary.pending ?? 0) > 0;
 }
 
-export const useTaskStore = create<TaskStoreState>((set) => ({
+export const useTaskStore = create<TaskStoreState>((set, get) => ({
   ...initialState,
 
   startBulkScan(rootPath) {
@@ -249,6 +254,23 @@ export const useTaskStore = create<TaskStoreState>((set) => ({
     });
   },
 
+  trackSingleImportMetadata(gameId) {
+    if (!gameId) return;
+    set((state) =>
+      state.singleImportPendingGameIds.includes(gameId)
+        ? state
+        : { singleImportPendingGameIds: [...state.singleImportPendingGameIds, gameId] }
+    );
+  },
+
+  consumeSingleImportMetadata(gameId) {
+    if (!gameId || !get().singleImportPendingGameIds.includes(gameId)) return false;
+    set((state) => ({
+      singleImportPendingGameIds: state.singleImportPendingGameIds.filter((id) => id !== gameId)
+    }));
+    return true;
+  },
+
   reset() {
     set({
       bulkScan: { ...initialState.bulkScan },
@@ -262,7 +284,8 @@ export const useTaskStore = create<TaskStoreState>((set) => ({
       searchDiagnostics: {
         cover: {},
         metadata: {}
-      }
+      },
+      singleImportPendingGameIds: []
     });
   }
 }));

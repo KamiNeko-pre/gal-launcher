@@ -326,6 +326,139 @@ func (q *Queue) markFailure(ctx context.Context, taskID string, err error) (doma
 	return domain.MetadataQueueTask{}, nil
 }
 
+// DismissTask dismisses unmatched/failed terminal tasks (when taskOrGameID is empty)
+// or a single matching task by task.ID or task.GameID (returning ErrNotFound when absent).
+// Dismissed tasks are persisted as auto-completed with result.kind="dismiss".
+func (q *Queue) DismissTask(ctx context.Context, taskOrGameID string) (domain.MetadataQueueSummary, error) {
+	target := strings.TrimSpace(taskOrGameID)
+	ts := q.now().UTC().Format(time.RFC3339Nano)
+
+	q.mu.Lock()
+	var reviewGames []string
+	if target == "" {
+		for i := range q.tasks {
+			t := &q.tasks[i]
+			if t.Status != domain.QueueStatusUnmatched && t.Status != domain.QueueStatusFailed {
+				continue
+			}
+			prev := *t
+			t.Status = domain.QueueStatusAutoCompleted
+			t.Result = &domain.BulkMetadataEnrichmentResult{Kind: "dismiss"}
+			t.Error = nil
+			t.UpdatedAt = ts
+			if err := q.store.SaveTask(ctx, *t); err != nil {
+				*t = prev
+				sum := domain.SummarizeMetadataTasks(q.tasks)
+				sum.Cancelled = q.cancelled
+				q.mu.Unlock()
+				return sum, err
+			}
+		}
+		sum := domain.SummarizeMetadataTasks(q.tasks)
+		sum.Cancelled = q.cancelled
+		q.mu.Unlock()
+		return sum, nil
+	}
+
+	var matchedIdxs []int
+	for i := range q.tasks {
+		if q.tasks[i].ID == target || q.tasks[i].GameID == target {
+			matchedIdxs = append(matchedIdxs, i)
+			if q.tasks[i].Status == domain.QueueStatusReview && q.tasks[i].GameID != "" {
+				reviewGames = append(reviewGames, q.tasks[i].GameID)
+			}
+		}
+	}
+	if len(matchedIdxs) == 0 {
+		sum := domain.SummarizeMetadataTasks(q.tasks)
+		sum.Cancelled = q.cancelled
+		q.mu.Unlock()
+		return sum, domain.NewError(domain.ErrNotFound, "metadata queue task not found: "+target)
+	}
+	for _, idx := range matchedIdxs {
+		st := q.tasks[idx].Status
+		if st == domain.QueueStatusPending || st == domain.QueueStatusProcessing {
+			sum := domain.SummarizeMetadataTasks(q.tasks)
+			sum.Cancelled = q.cancelled
+			q.mu.Unlock()
+			return sum, domain.NewError(domain.ErrValidation, "cannot dismiss active pending or processing metadata task")
+		}
+	}
+	q.mu.Unlock()
+
+	for _, gid := range reviewGames {
+		emptyReview := []domain.MetadataCandidate{}
+		emptyQueued := ""
+		if _, err := q.store.PatchGame(ctx, gid, domain.GamePatch{
+			Mode:                     domain.PatchModeSystem,
+			MetadataReviewCandidates: &emptyReview,
+			MetadataReviewQueuedAt:   &emptyQueued,
+		}); err != nil {
+			return q.Summary(), err
+		}
+	}
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, idx := range matchedIdxs {
+		t := &q.tasks[idx]
+		if t.Status != domain.QueueStatusUnmatched && t.Status != domain.QueueStatusFailed && t.Status != domain.QueueStatusReview {
+			continue
+		}
+		prev := *t
+		t.Status = domain.QueueStatusAutoCompleted
+		t.Result = &domain.BulkMetadataEnrichmentResult{Kind: "dismiss"}
+		t.Error = nil
+		t.UpdatedAt = ts
+		if err := q.store.SaveTask(ctx, *t); err != nil {
+			*t = prev
+			sum := domain.SummarizeMetadataTasks(q.tasks)
+			sum.Cancelled = q.cancelled
+			return sum, err
+		}
+	}
+	sum := domain.SummarizeMetadataTasks(q.tasks)
+	sum.Cancelled = q.cancelled
+	return sum, nil
+}
+
+// MarkCompletedForGame marks any residual unmatched/failed/review tasks for gameID
+// as auto-completed after a manual metadata binding succeeds.
+func (q *Queue) MarkCompletedForGame(ctx context.Context, gameID string) (int, domain.MetadataQueueSummary, error) {
+	gid := strings.TrimSpace(gameID)
+	if gid == "" {
+		return 0, q.Summary(), nil
+	}
+	ts := q.now().UTC().Format(time.RFC3339Nano)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	changed := 0
+	for i := range q.tasks {
+		t := &q.tasks[i]
+		if t.GameID != gid {
+			continue
+		}
+		if t.Status != domain.QueueStatusUnmatched && t.Status != domain.QueueStatusFailed && t.Status != domain.QueueStatusReview {
+			continue
+		}
+		prev := *t
+		t.Status = domain.QueueStatusAutoCompleted
+		t.Result = &domain.BulkMetadataEnrichmentResult{Kind: "apply"}
+		t.Error = nil
+		t.UpdatedAt = ts
+		if err := q.store.SaveTask(ctx, *t); err != nil {
+			*t = prev
+			sum := domain.SummarizeMetadataTasks(q.tasks)
+			sum.Cancelled = q.cancelled
+			return changed, sum, err
+		}
+		changed++
+	}
+	sum := domain.SummarizeMetadataTasks(q.tasks)
+	sum.Cancelled = q.cancelled
+	return changed, sum, nil
+}
+
 func humanizeQueueError(err error) (code, msg string) {
 	if err == nil {
 		return "", "资料刮削失败，请稍后重试"

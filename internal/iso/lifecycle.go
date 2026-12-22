@@ -67,7 +67,11 @@ func NewLifecycleManager(cfg LifecycleConfig) *LifecycleManager {
 		shutdownTry:  cfg.ShutdownTry,
 		uncertain:    make(map[string]struct{}),
 	}
-	lm.retry = NewReleaseRetryManager(cfg.Mounts.Release, cfg.RetryDelay, cfg.AfterFunc, nil)
+	lm.retry = NewReleaseRetryManager(cfg.Mounts.Release, cfg.RetryDelay, cfg.AfterFunc, func(leaseID string, res domain.ISOReleaseResult) {
+		if !res.Released && res.Error != "" && lm.onPendingUI != nil {
+			lm.onPendingUI(leaseID, res.Error)
+		}
+	})
 	return lm
 }
 

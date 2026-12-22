@@ -10,6 +10,7 @@ export interface PlayTimeAdjustmentFormProps {
   game: Game;
   totalSeconds: number;
   isRunning: boolean;
+  sessionId?: string;
   monitoringState?: string;
   frozenReason?: string;
 }
@@ -18,6 +19,7 @@ export function PlayTimeAdjustmentForm({
   game,
   totalSeconds,
   isRunning,
+  sessionId,
   monitoringState,
   frozenReason
 }: PlayTimeAdjustmentFormProps) {
@@ -33,6 +35,7 @@ export function PlayTimeAdjustmentForm({
   const [minutes, setMinutes] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [forcingEnd, setForcingEnd] = useState(false);
 
   useEffect(() => {
     setOpen(false);
@@ -151,6 +154,35 @@ export function PlayTimeAdjustmentForm({
     }
   }
 
+  async function handleForceEndSession() {
+    if (!sessionId || forcingEnd) return;
+    const forceEnd = getLauncherApi().session.forceEndSession;
+    if (typeof forceEnd !== "function") {
+      pushErrorNotice({
+        severity: "modal",
+        title: "强制结束异常会话不可用",
+        guidance: "当前后端接口未提供强制结束异常会话方法，请重启启动器后再试。"
+      });
+      return;
+    }
+    setForcingEnd(true);
+    try {
+      await forceEnd(sessionId);
+      showToast("已强制结束异常会话");
+    } catch (err) {
+      pushErrorNotice({
+        severity: "modal",
+        title: "强制结束异常会话失败",
+        guidance: "请确认异常进程状态后重试。",
+        details: normalizeApiError(err).message,
+        actionLabel: "重试强制结束",
+        onRecover: () => handleForceEndSession()
+      });
+    } finally {
+      setForcingEnd(false);
+    }
+  }
+
   return (
     <div className="playtime-hero">
       <div className="playtime-main">
@@ -188,9 +220,19 @@ export function PlayTimeAdjustmentForm({
         </div>
       )}
       {monitoringState === "frozen" && (
-        <p role="status" className="sheet-hint playtime-frozen-hint">
-          进程监测中断，计时已暂停{frozenReason ? `（${frozenReason}）` : ""}。
-        </p>
+        <div role="status" className="sheet-hint playtime-frozen-hint" style={{ display: "grid", gap: "6px" }}>
+          <span>进程监测中断，计时已暂停{frozenReason ? `（${frozenReason}）` : ""}。</span>
+          {sessionId && (
+            <button
+              type="button"
+              className="soft-button"
+              disabled={forcingEnd}
+              onClick={() => void handleForceEndSession()}
+            >
+              {forcingEnd ? "正在结束…" : "强制结束异常会话"}
+            </button>
+          )}
+        </div>
       )}
       {showEditor && (
         <div

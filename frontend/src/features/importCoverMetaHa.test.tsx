@@ -503,20 +503,32 @@ describe("HA import, cover, metadata & cross-entry reliability", () => {
     }
     expect(launchSpy).not.toHaveBeenCalled();
 
-    // 5. DiscoverModal surfaces getBookmarksAndExtensions error & zero extension search results
-    vi.spyOn(api.metadata, "fetchDiscoverFeed").mockResolvedValue({
-      source: "vndb",
+    // 5. DiscoverModal clears stale items on page/source fetch failure and offers Retry
+    const feedSpy = vi.spyOn(api.metadata, "fetchDiscoverFeed");
+    feedSpy.mockResolvedValueOnce({
+      source: "ymgal",
       mode: "recent",
       page: 1,
-      hasMore: false,
+      hasMore: true,
       cached: false,
       fetchedAt: "2026-12-04T00:00:00Z",
-      items: []
+      items: [
+        {
+          source: "ymgal",
+          sourceId: "ym-1",
+          title: "旧发现条目",
+          officialUrl: "https://www.ymgal.games/GA1"
+        }
+      ]
     });
-    vi.spyOn(api.metadata, "getBookmarksAndExtensions").mockRejectedValueOnce(new Error("ext store unreadable"));
+    feedSpy.mockRejectedValueOnce(new Error("discover feed timeout"));
     useUiStore.getState().setIsDiscoverOpen(true);
     render(<DiscoverModal />);
-    expect(await screen.findByText(/加载书签与扩展列表失败：ext store unreadable/)).toBeInTheDocument();
+    expect(await screen.findByText("旧发现条目")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText(/discover feed timeout/)).toBeInTheDocument();
+    expect(screen.queryByText("旧发现条目")).toBeNull();
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
   });
 
   it("QA Round-1 regressions: does not misclassify auth/empty diagnostics as disabled, checks translationStatus on retranslate, and captures Escape on BulkImportModal above App", async () => {

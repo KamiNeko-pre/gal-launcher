@@ -22,7 +22,9 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
   const [purging, setPurging] = useState(false);
   const [testResult, setTestResult] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [ready, setReady] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const loadSeqRef = useRef(0);
   const savedSnapshotRef = useRef({
     enabled: false,
     provider: "local" as "" | "local" | "webdav",
@@ -35,9 +37,13 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
   });
 
   const loadSettings = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoadError("");
+    setReady(false);
+    setHydrated(false);
     try {
       const res = await getLauncherApi().backup.getCloudSyncSettings();
+      if (seq !== loadSeqRef.current) return;
       const next = {
         enabled: Boolean(res.enabled),
         provider: (res.provider || "local") as "" | "local" | "webdav",
@@ -58,10 +64,13 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
       setAutoBackupOnExit(next.autoBackupOnExit);
       setAutoSyncAfterBackup(next.autoSyncAfterBackup);
       setMaxBackupsPerGame(next.maxBackupsPerGame);
+      setReady(true);
       setHydrated(true);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setLoadError(normalizeApiError(err, "读取云同步设置失败").message);
-      setHydrated(true);
+      setReady(false);
+      setHydrated(false);
     }
   }, []);
 
@@ -110,6 +119,7 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
   }
 
   async function handleTest() {
+    if (!ready) return;
     setBusy(true);
     setTestResult("");
     try {
@@ -123,6 +133,7 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
   }
 
   async function handleSave(clearPassword = false) {
+    if (!ready) return;
     setBusy(true);
     try {
       const req = buildReq(clearPassword);
@@ -179,15 +190,15 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
       </div>
       {loadError && (
         <p className="provider-blocked" role="alert">
-          读取云同步设置失败：{loadError}{" "}
+          读取云同步设置失败：{loadError}（已锁定编辑，避免空白配置覆盖现有凭据）{" "}
           <button type="button" className="text-button" onClick={() => void loadSettings()}>
-            重试读取
+            重试加载
           </button>
         </p>
       )}
 
       <label className="display-setting-row">
-        <input type="checkbox" checked={autoBackupOnExit} onChange={(e) => setAutoBackupOnExit(e.target.checked)} />
+        <input type="checkbox" checked={autoBackupOnExit} disabled={!ready || busy} onChange={(e) => setAutoBackupOnExit(e.target.checked)} />
         <span>退出游戏自动备份存档<small>在配置了存档路径的游戏退出后静默创建快照</small></span>
       </label>
 
@@ -199,11 +210,12 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
             min={1}
             max={100}
             value={maxBackupsPerGame}
+            disabled={!ready || busy}
             onChange={(e) => setMaxBackupsPerGame(Number(e.target.value))}
           />
         </label>
         <label className="display-setting-row">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          <input type="checkbox" checked={enabled} disabled={!ready || busy} onChange={(e) => setEnabled(e.target.checked)} />
           <span>启用云端同步</span>
         </label>
       </div>
@@ -211,7 +223,7 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
       <div className="cloud-sync-fields">
         <label>
           同步方式
-          <select value={provider} onChange={(e) => setProvider(e.target.value as "local" | "webdav")}>
+          <select value={provider} disabled={!ready || busy} onChange={(e) => setProvider(e.target.value as "local" | "webdav")}>
             <option value="local">本地同步目录</option>
             <option value="webdav">WebDAV</option>
           </select>
@@ -221,22 +233,25 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
           <div className="archive-path-row">
             <input
               value={localFolderPath}
+              disabled={!ready || busy}
               onChange={(e) => setLocalFolderPath(e.target.value)}
               placeholder="本地同步目录（如 D:\OneDrive\GalSaves）"
               aria-label="本地同步目录"
             />
-            <button type="button" className="soft-button" onClick={() => void handlePickLocalFolder()}>选择目录</button>
+            <button type="button" className="soft-button" disabled={!ready || busy} onClick={() => void handlePickLocalFolder()}>选择目录</button>
           </div>
         ) : (
           <div className="cloud-webdav-grid">
             <input
               value={webdavUrl}
+              disabled={!ready || busy}
               onChange={(e) => setWebdavUrl(e.target.value)}
               placeholder="WebDAV 网址（如 https://dav.jianguoyun.com/dav/gal-saves/）"
               aria-label="WebDAV 网址"
             />
             <input
               value={webdavUsername}
+              disabled={!ready || busy}
               onChange={(e) => setWebdavUsername(e.target.value)}
               placeholder="账号"
               aria-label="WebDAV 账号"
@@ -244,6 +259,7 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
             <input
               type="password"
               value={webdavPassword}
+              disabled={!ready || busy}
               onChange={(e) => setWebdavPassword(e.target.value)}
               placeholder={hasPassword ? "已加密保存密码（留空保持不变）" : "应用密码"}
               aria-label="WebDAV 应用密码"
@@ -252,15 +268,15 @@ export function CloudSyncSettingsSection({ onDirtyChange }: { onDirtyChange?: (d
         )}
 
         <label className="display-setting-row">
-          <input type="checkbox" checked={autoSyncAfterBackup} onChange={(e) => setAutoSyncAfterBackup(e.target.checked)} />
+          <input type="checkbox" checked={autoSyncAfterBackup} disabled={!ready || busy} onChange={(e) => setAutoSyncAfterBackup(e.target.checked)} />
           <span>备份后自动推送到云端</span>
         </label>
 
         <div className="cloud-sync-actions">
-          <button type="button" className="soft-button" disabled={busy} onClick={() => void handleTest()}>测试连接</button>
-          <button type="button" className="play-button" disabled={busy} onClick={() => void handleSave(false)}>保存云同步设置</button>
+          <button type="button" className="soft-button" disabled={!ready || busy} onClick={() => void handleTest()}>测试连接</button>
+          <button type="button" className="play-button" disabled={!ready || busy} onClick={() => void handleSave(false)}>保存云同步设置</button>
           {hasPassword && provider === "webdav" && (
-            <button type="button" className="soft-button" disabled={busy} onClick={() => void handleSave(true)}>清除已存密码</button>
+            <button type="button" className="soft-button" disabled={!ready || busy} onClick={() => void handleSave(true)}>清除已存密码</button>
           )}
         </div>
         {testResult && <small className="sheet-hint">{testResult}</small>}

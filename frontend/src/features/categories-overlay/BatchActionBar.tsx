@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, RefreshCw, Trash2 } from "lucide-react";
 import { getLauncherApi, normalizeApiError } from "../../api/client";
 import { ENHANCEMENT_TOOL_META } from "../../components/faultDiagnostics";
-import { GAME_STATUSES, type Bookshelf, type Game, type GamePatch, type GameStatus } from "../../domain/types";
+import { GAME_STATUSES, type Bookshelf, type Game, type GamePatch, type GameStatus, type SoftDeleteResult } from "../../domain/types";
 import { useUiStore } from "../../stores/uiStore";
 
 export interface BatchActionBarProps {
@@ -18,7 +18,7 @@ export interface BatchActionBarProps {
   onAssignShelf: () => Promise<void>;
   onRemoveFromShelf: () => Promise<void>;
   onPatchGame: (id: string, patch: GamePatch) => Promise<Game>;
-  onSoftDelete: (ids: string[], reason?: string) => Promise<void>;
+  onSoftDelete: (ids: string[], reason?: string) => Promise<SoftDeleteResult>;
   onExit: () => void;
   onToast: (message: string) => void;
   onError: (title: string, guidance: string, details: string, onRetry?: () => Promise<void> | void) => void;
@@ -233,8 +233,28 @@ export function BatchActionBar({
     await runBatch(
       "批量移入最近移除",
       async () => {
-        await onSoftDelete(selectedIds, "batch-organize");
+        const result = await onSoftDelete(selectedIds, "batch-organize");
         setConfirmTrash(false);
+        if (result.removed.length === 0 || result.skipped.length > 0 || result.missing.length > 0) {
+          const titleById = new Map(games.map((g) => [g.id, g.title]));
+          const reasons = [
+            ...result.skipped.map((item) => `已跳过（${titleById.get(item.id) || item.id}）：${item.reason}`),
+            ...result.missing.map((item) => `未找到（${titleById.get(item.id) || item.id}）：${item.reason}`)
+          ];
+          useUiStore.getState().pushErrorNotice({
+            severity: "modal",
+            title: result.removed.length === 0 ? "未能将所选游戏移入最近移除" : "批量移入最近移除部分未完成",
+            guidance:
+              result.removed.length === 0
+                ? "所选游戏未被移除。如有游戏正在运行，请先退出后再试。"
+                : `已移入 ${result.removed.length} 部，另有 ${result.skipped.length + result.missing.length} 项未能移入。`,
+            details: reasons.join("\n") || "后端未移除任何所选作品。"
+          });
+          if (result.removed.length > 0) {
+            onClearSelection();
+          }
+          return false;
+        }
       },
       `已将 ${count} 部游戏移入最近移除`
     );

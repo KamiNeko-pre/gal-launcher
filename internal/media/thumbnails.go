@@ -115,6 +115,9 @@ func (c *ThumbnailCache) GetOrCreate(sourcePath string, targetWidth int) (Thumbn
 	if info.IsDir() || !info.Mode().IsRegular() {
 		return ThumbnailResult{}, domain.NewError(domain.ErrPathInvalid, "路径不是常规图片文件")
 	}
+	if info.Size() == 0 {
+		return ThumbnailResult{}, domain.WrapError(domain.ErrValidation, "empty-image", invalidImageMessage, absSrc, nil)
+	}
 
 	mtimeNano := info.ModTime().UTC().UnixNano()
 	key := cacheKeyFor(absSrc, mtimeNano, targetWidth)
@@ -165,7 +168,10 @@ func (c *ThumbnailCache) GetOrCreate(sourcePath string, targetWidth int) (Thumbn
 	// Header-only dimension check: skip reading/decoding full pixels when the source
 	// image is already <= targetWidth (e.g., 1280x720 or 1600x900 hero assets).
 	if cfg, cfgErr := readImageConfig(absSrc); cfgErr == nil {
-		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width <= targetWidth {
+		if cfg.Width <= 0 || cfg.Height <= 0 {
+			return ThumbnailResult{}, domain.WrapError(domain.ErrValidation, "invalid-image", invalidImageMessage, absSrc, nil)
+		}
+		if cfg.Width <= targetWidth {
 			orig := ThumbnailResult{
 				Path:        absSrc,
 				ContentType: origCT,
@@ -176,6 +182,25 @@ func (c *ThumbnailCache) GetOrCreate(sourcePath string, targetWidth int) (Thumbn
 			c.storeMemCache(key, orig)
 			return orig, nil
 		}
+	} else {
+		// Validate magic bytes so valid container formats without Go decoders (.avif/.ico)
+		// safely serve the original file, while corrupt/non-image files return ErrValidation.
+		detExt, detCT, vErr := ValidateImageFile(absSrc)
+		if vErr != nil {
+			return ThumbnailResult{}, vErr
+		}
+		if detExt == ".avif" || detExt == ".ico" {
+			orig := ThumbnailResult{
+				Path:        absSrc,
+				ContentType: detCT,
+				IsOriginal:  true,
+				ETag:        `"` + key + `-orig"`,
+				ModTime:     info.ModTime(),
+			}
+			c.storeMemCache(key, orig)
+			return orig, nil
+		}
+		return ThumbnailResult{}, domain.WrapError(domain.ErrValidation, "invalid-image", invalidImageMessage, absSrc, cfgErr)
 	}
 
 	c.scaleSem <- struct{}{}
@@ -188,22 +213,28 @@ func (c *ThumbnailCache) GetOrCreate(sourcePath string, targetWidth int) (Thumbn
 
 	img, format, decErr := image.Decode(bytes.NewReader(raw))
 	if decErr != nil {
-		// Graceful fallback: unsupported or undecodable format serves original safely.
-		orig := ThumbnailResult{
-			Path:        absSrc,
-			ContentType: origCT,
-			IsOriginal:  true,
-			ETag:        `"` + key + `-orig"`,
-			ModTime:     info.ModTime(),
+		detExt, detCT, vErr := ValidateImageBytes(raw)
+		if vErr == nil && (detExt == ".avif" || detExt == ".ico") {
+			orig := ThumbnailResult{
+				Path:        absSrc,
+				ContentType: detCT,
+				IsOriginal:  true,
+				ETag:        `"` + key + `-orig"`,
+				ModTime:     info.ModTime(),
+			}
+			c.storeMemCache(key, orig)
+			return orig, nil
 		}
-		c.storeMemCache(key, orig)
-		return orig, nil
+		return ThumbnailResult{}, domain.WrapError(domain.ErrValidation, "decode-image", invalidImageMessage, absSrc, decErr)
 	}
 
 	bounds := img.Bounds()
 	srcW := bounds.Dx()
 	srcH := bounds.Dy()
-	if srcW <= 0 || srcH <= 0 || srcW <= targetWidth {
+	if srcW <= 0 || srcH <= 0 {
+		return ThumbnailResult{}, domain.WrapError(domain.ErrValidation, "invalid-image", invalidImageMessage, absSrc, nil)
+	}
+	if srcW <= targetWidth {
 		// Never upscale small images; serve original directly.
 		orig := ThumbnailResult{
 			Path:        absSrc,
@@ -599,6 +630,8 @@ func contentTypeForExt(ext string) string {
 		return "image/bmp"
 	case ".gif":
 		return "image/gif"
+	case ".avif":
+		return "image/avif"
 	case ".ico":
 		return "image/x-icon"
 	default:

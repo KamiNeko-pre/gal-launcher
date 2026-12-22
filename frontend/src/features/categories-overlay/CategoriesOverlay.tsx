@@ -89,8 +89,21 @@ export function CategoriesOverlay() {
     disabled: organizing || Boolean(addingTo),
     reorder: (visibleIdsAfter) => {
       const fullIds = selectFullCollectionOrderIds(games, collectionScope, collectionBookshelfId, collectionPreferences, displayTitlePreference);
-      void reorderVisibleGames(collectionScope, collectionBookshelfId, displayed.map((g) => g.id), visibleIdsAfter, fullIds).catch((err) => {
-        pushErrorNotice({ title: "排序未能保存", guidance: "请重试。", details: normalizeApiError(err).message });
+      const visibleBefore = displayed.map((g) => g.id);
+      void reorderVisibleGames(collectionScope, collectionBookshelfId, visibleBefore, visibleIdsAfter, fullIds).catch((err) => {
+        pushErrorNotice({
+          severity: "modal",
+          title: "排序未能保存",
+          guidance: "已恢复原有顺序，请稍后重试。",
+          details: normalizeApiError(err).message,
+          actions: [
+            {
+              label: "重试保存排序",
+              variant: "primary",
+              run: () => reorderVisibleGames(collectionScope, collectionBookshelfId, visibleBefore, visibleIdsAfter, fullIds)
+            }
+          ]
+        });
       });
     }
   });
@@ -235,7 +248,15 @@ export function CategoriesOverlay() {
       sort: nextSort,
       direction: directionAfterSortChange(activePref, nextSort),
       gameOrderIds
-    }).catch((err) => pushErrorNotice({ title: "排序偏好未能保存", guidance: "请重试。", details: normalizeApiError(err).message }));
+    }).catch((err) =>
+      pushErrorNotice({
+        severity: "modal",
+        title: "排序偏好未能保存",
+        guidance: "已恢复原有排序设置，请重试。",
+        details: normalizeApiError(err).message,
+        actions: [{ label: "重试", variant: "primary", run: () => handleSortChange(nextSort) }]
+      })
+    );
   }
 
   return (
@@ -262,7 +283,17 @@ export function CategoriesOverlay() {
           onSetCreating={setCreating}
           onNewNameChange={setNewName}
           onSubmitCreate={(e) => void submitCreate(e)}
-          onReorderBookshelves={(orderedIds) => void reorderBookshelves(orderedIds).catch((err) => pushErrorNotice({ title: "分类顺序未能保存", guidance: "请重试。", details: normalizeApiError(err).message }))}
+          onReorderBookshelves={(orderedIds) =>
+            void reorderBookshelves(orderedIds).catch((err) =>
+              pushErrorNotice({
+                severity: "modal",
+                title: "分类顺序未能保存",
+                guidance: "请稍后重试。",
+                details: normalizeApiError(err).message,
+                actions: [{ label: "重试", variant: "primary", run: () => reorderBookshelves(orderedIds) }]
+              })
+            )
+          }
         />
         <section className="category-content">
           <div className="category-content-heading">
@@ -346,12 +377,21 @@ export function CategoriesOverlay() {
               collectionSort={activePref.sort}
               onCollectionSortChange={handleSortChange}
               collectionSortDirection={activePref.direction}
-              onToggleSortDirection={() =>
-                void setCollectionPreference(prefKey, {
+              onToggleSortDirection={() => {
+                const nextPref = {
                   ...activePref,
-                  direction: activePref.direction === "asc" ? "desc" : "asc"
-                }).catch((err) => pushErrorNotice({ title: "排序方向未能保存", guidance: "请重试。", details: normalizeApiError(err).message }))
-              }
+                  direction: activePref.direction === "asc" ? "desc" as const : "asc" as const
+                };
+                void setCollectionPreference(prefKey, nextPref).catch((err) =>
+                  pushErrorNotice({
+                    severity: "modal",
+                    title: "排序方向未能保存",
+                    guidance: "已恢复原有方向，请重试。",
+                    details: normalizeApiError(err).message,
+                    actions: [{ label: "重试", variant: "primary", run: () => setCollectionPreference(prefKey, nextPref) }]
+                  })
+                );
+              }}
             />
             {topics.length > 0 && <select aria-label="游戏题材" value={activeTopic} onChange={(e) => enterTopic(e.target.value)}><option value="">全部题材</option>{topics.map(([topic, count]) => <option key={topic} value={topic}>{topic}（{count}）</option>)}</select>}
             {(query || statusFilter !== "全部" || tagFilters.length > 0) && <button type="button" onClick={clearCollectionFilters}>清除筛选</button>}
@@ -388,12 +428,29 @@ export function CategoriesOverlay() {
               onAssignShelf={handleAssignShelf}
               onRemoveFromShelf={async () => {
                 if (!shelf) return;
+                const idsSnapshot = selectedIds.slice();
                 try {
-                  await removeGamesFromBookshelf(selectedIds, shelf.id);
+                  await removeGamesFromBookshelf(idsSnapshot, shelf.id);
                   setSelectedIds([]);
-                  showToast(`已将 ${selectedIds.length} 部游戏移出分类`);
+                  showToast(`已将 ${idsSnapshot.length} 部游戏移出分类`);
                 } catch (err) {
-                  pushErrorNotice({ title: "移出分类失败", guidance: "请重试。", details: normalizeApiError(err).message });
+                  pushErrorNotice({
+                    severity: "modal",
+                    title: "移出分类失败",
+                    guidance: "所选作品仍在当前分类中，请稍后重试。",
+                    details: normalizeApiError(err).message,
+                    actions: [
+                      {
+                        label: "重试移出",
+                        variant: "primary",
+                        run: async () => {
+                          await removeGamesFromBookshelf(idsSnapshot, shelf.id);
+                          setSelectedIds([]);
+                          showToast(`已将 ${idsSnapshot.length} 部游戏移出分类`);
+                        }
+                      }
+                    ]
+                  });
                 }
               }}
               onPatchGame={patchGame}

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -214,12 +216,65 @@ func (s *BackupService) ImportPortableLibrary() (*PortableBackupImportResponse, 
 	if err != nil {
 		return nil, err
 	}
+	missingGameIDs := findMissingAssetGameIDs(sourcePath, report.Missing)
 	return &PortableBackupImportResponse{
 		Snapshot:             snapshot,
 		Restored:             report.Restored,
 		Missing:              report.Missing,
+		MissingGameIds:       missingGameIDs,
 		PreRestoreBackupPath: preRestorePath,
 	}, nil
+}
+
+func findMissingAssetGameIDs(backupJSONPath string, missing []string) []string {
+	if len(missing) == 0 {
+		return nil
+	}
+	raw, err := os.ReadFile(backupJSONPath)
+	if err != nil {
+		return nil
+	}
+	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	type gameRef struct {
+		ID             string `json:"id"`
+		CoverPath      string `json:"coverPath"`
+		BackgroundPath string `json:"backgroundPath"`
+	}
+	var games []gameRef
+	if err := json.Unmarshal(raw, &games); err != nil {
+		var env struct {
+			Games []gameRef `json:"games"`
+		}
+		if err2 := json.Unmarshal(raw, &env); err2 != nil {
+			return nil
+		}
+		games = env.Games
+	}
+	missingSet := make(map[string]struct{}, len(missing))
+	for _, m := range missing {
+		if m != "" {
+			missingSet[m] = struct{}{}
+		}
+	}
+	seen := make(map[string]struct{})
+	var ids []string
+	for _, g := range games {
+		gid := strings.TrimSpace(g.ID)
+		if gid == "" {
+			continue
+		}
+		_, coverMiss := missingSet[g.CoverPath]
+		_, bgMiss := missingSet[g.BackgroundPath]
+		if !coverMiss && !bgMiss {
+			continue
+		}
+		if _, dup := seen[gid]; dup {
+			continue
+		}
+		seen[gid] = struct{}{}
+		ids = append(ids, gid)
+	}
+	return ids
 }
 
 // DetectLegacyV3Library inspects standard legacy Gal Launcher userData directories
@@ -440,9 +495,11 @@ func (s *BackupService) ImportLegacyV3Library(filePath string) (*LibraryLoadResu
 		return nil, err
 	}
 	if report.ActiveJournalCount > 0 {
-		if recReport, recErr := s.c.Sessions.RecoverSessions(ctx, false); recErr == nil {
+		recReport, recErr := s.c.Sessions.RecoverSessions(ctx, false)
+		if len(recReport.RecoveredSessions) > 0 {
 			snapshot.RecoveredSessions = recReport.RecoveredSessions
 		}
+		s.c.emitSessionRecoveryOutcome(recReport, recErr)
 	}
 	return &snapshot, nil
 }

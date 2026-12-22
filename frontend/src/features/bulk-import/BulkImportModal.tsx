@@ -69,10 +69,14 @@ export function BulkImportManager() {
   const items = scanResult?.items ?? [];
   const groups = groupLaunchCandidates(candidates, mergedGroups);
   const reviewTasks = Object.values(metadataQueue.tasksById).filter((t) => t.status === "review");
+  const unmatchedTasks = Object.values(metadataQueue.tasksById).filter((t) => t.status === "unmatched");
   const failedTasks = Object.values(metadataQueue.tasksById).filter((t) => t.status === "failed");
 
-  async function enqueueImportedMetadata(gameIds: string[]) {
+  async function enqueueImportedMetadata(gameIds: string[], trackSingle = false) {
     if (!gameIds.length) return;
+    if (trackSingle && gameIds.length === 1) {
+      useTaskStore.getState().trackSingleImportMetadata(gameIds[0]);
+    }
     try {
       await getLauncherApi().metadata.enqueueMetadata(gameIds);
     } catch (err) {
@@ -86,7 +90,7 @@ export function BulkImportManager() {
         steps: diagnosis.steps,
         details: normalized.message,
         actions: [
-          { label: "重试资料匹配", variant: "primary", run: () => enqueueImportedMetadata(gameIds) }
+          { label: "重试资料匹配", variant: "primary", run: () => enqueueImportedMetadata(gameIds, trackSingle) }
         ]
       });
     }
@@ -100,8 +104,9 @@ export function BulkImportManager() {
       const imported = await getLauncherApi().import.importGames([picked]);
       for (const game of imported) applyAuthoritativeGame(game);
       if (imported.length > 0) {
+        setSelectedId(imported[0].id);
         showToast(`已导入《${imported[0].title}》`);
-        void enqueueImportedMetadata(imported.map((g) => g.id));
+        void enqueueImportedMetadata(imported.map((g) => g.id), imported.length === 1);
       } else {
         pushErrorNotice({
           severity: "modal",
@@ -136,8 +141,9 @@ export function BulkImportManager() {
 
   async function handleCreateWishlistGame(rawTitle: string, searchAfterCreate: boolean) {
     const title = rawTitle.trim();
-    if (!title) return;
+    if (!title || creatingWishlist) return;
     setCreatingWishlist(true);
+    let createdId = "";
     try {
       const imported = await getLauncherApi().import.importGames([
         {
@@ -148,7 +154,16 @@ export function BulkImportManager() {
         }
       ]);
       const created = imported[0];
-      if (!created) return;
+      if (!created) {
+        pushErrorNotice({
+          severity: "modal",
+          title: "添加想玩作品失败",
+          guidance: "后端未返回已创建的想玩作品记录，请检查标题或数据库写入状态后重试。",
+          actions: [{ label: "重试添加", variant: "primary", run: () => handleCreateWishlistGame(rawTitle, searchAfterCreate) }]
+        });
+        return;
+      }
+      createdId = created.id;
       applyAuthoritativeGame(created);
       const updated = await patchGame(created.id, { mode: "system", status: "想玩" });
       setSelectedId(updated.id);
@@ -161,10 +176,26 @@ export function BulkImportManager() {
     } catch (error) {
       pushErrorNotice({
         severity: "modal",
-        title: "添加想玩作品失败",
-        guidance: "请检查作品标题或数据库写入状态后重试。",
+        title: createdId ? "更新想玩状态失败" : "添加想玩作品失败",
+        guidance: createdId
+          ? "作品条目已创建，请勿重复新建；点击重试仅更新「想玩」状态。"
+          : "请检查作品标题或数据库写入状态后重试。",
         details: normalizeApiError(error).message,
-        actions: [{ label: "重试添加", variant: "primary", run: () => handleCreateWishlistGame(rawTitle, searchAfterCreate) }]
+        actions: createdId
+          ? [
+              {
+                label: "重试设置想玩状态",
+                variant: "primary",
+                run: async () => {
+                  const updated = await patchGame(createdId, { mode: "system", status: "想玩" });
+                  setSelectedId(updated.id);
+                  setIsImportMenuOpen(false);
+                  if (searchAfterCreate) openMetadataPicker(updated.id, false);
+                  else showToast(`已将《${updated.title}》加入想玩清单（绑定启动文件后自动转入游戏库）`);
+                }
+              }
+            ]
+          : [{ label: "重试添加", variant: "primary", run: () => handleCreateWishlistGame(rawTitle, searchAfterCreate) }]
       });
     } finally {
       setCreatingWishlist(false);
@@ -382,9 +413,11 @@ export function BulkImportManager() {
       (Number.isFinite(volumeIndex)
         ? isoMount.volumes.find((v) => v.index === volumeIndex)
         : undefined) ?? isoMount.volumes[0];
+    const volumeLabel = (selectedVolume?.label || isoMount.volumes[0]?.label || "").trim();
+    const isoTitle = volumeLabel || fileName;
 
     const picked: PickedLaunchFile = {
-      title: fileName,
+      title: isoTitle,
       executablePath: "",
       installPath: isoMount.imagePath,
       workingDirectory: "",
@@ -398,9 +431,23 @@ export function BulkImportManager() {
     setImporting(true);
     try {
       const imported = await getLauncherApi().import.importGames([picked]);
+      if (imported.length === 0) {
+        pushErrorNotice({
+          severity: "modal",
+          title: "未能保存 ISO 记录",
+          guidance: "后端未返回已创建的 ISO 作品记录，原有游戏库未被修改，请重试或取消并卸载镜像。",
+          actions: [
+            { label: "重试保存", variant: "primary", run: () => handleCommitIso() },
+            { label: "取消并卸载镜像", variant: "secondary", run: () => closeIsoModal() }
+          ]
+        });
+        return;
+      }
       for (const game of imported) applyAuthoritativeGame(game);
+      setSelectedId(imported[0].id);
       await closeIsoModal();
-      showToast(`已保存 ISO 记录：${fileName}`);
+      showToast(`已保存 ISO 记录：${isoTitle}`);
+      void enqueueImportedMetadata(imported.map((g) => g.id), imported.length === 1);
     } catch (error) {
       pushErrorNotice({
         severity: "modal",
@@ -583,6 +630,7 @@ export function BulkImportManager() {
         scanDepth={scanDepth}
         onScanDepthChange={setScanDepth}
         reviewTasks={reviewTasks}
+        unmatchedTasks={unmatchedTasks}
         failedTasks={failedTasks}
         onClose={() => setIsImportMenuOpen(false)}
         onRebindRoot={() => { setIsImportMenuOpen(false); setRebindOpen(true); }}
@@ -592,6 +640,13 @@ export function BulkImportManager() {
         onOpenSteamImport={() => { setIsImportMenuOpen(false); setIsSteamImportOpen(true); }}
         onCreateWishlistGame={handleCreateWishlistGame}
         onOpenReview={(gameId) => { setIsImportMenuOpen(false); openMetadataPicker(gameId, true); }}
+        onOpenUnmatched={(gameId) => {
+          setIsImportMenuOpen(false);
+          openMetadataPicker(gameId, false, {
+            reason: "unmatched",
+            message: "未自动匹配到该作品的资料，可修改标题关键词或粘贴链接手动搜索。"
+          });
+        }}
         onRetryFailures={() => void retryFailedMetadataFromMenu()}
       />
 

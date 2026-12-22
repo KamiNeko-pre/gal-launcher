@@ -83,7 +83,19 @@ func (g *GatewayCoverSource) FindCandidates(
 		return nil, false
 	}
 	baseURL, err := NormalizeGatewayBaseURL(settings.CoverGatewayURL)
-	if err != nil || baseURL == "" {
+	if err != nil {
+		if record != nil {
+			record(AttemptRecord{
+				Source:     "聚合网关",
+				ProviderID: "gateway",
+				Status:     domain.NetStatusNetworkErr,
+				ErrorKind:  "invalid_url",
+				Err:        err,
+			})
+		}
+		return nil, false
+	}
+	if baseURL == "" {
 		return nil, false
 	}
 
@@ -124,7 +136,9 @@ func (g *GatewayCoverSource) FindCandidates(
 		TimeoutMs: 12000,
 		Headers:   headers,
 	}, &resp)
-	record(attemptFromOutcome(out))
+	if record != nil {
+		record(attemptFromOutcome(out))
+	}
 	if !out.OK() {
 		return nil, false
 	}

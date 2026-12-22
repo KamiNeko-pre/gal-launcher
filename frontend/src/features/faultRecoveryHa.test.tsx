@@ -280,6 +280,10 @@ describe("v3.0 High-Availability & Restrained Fault Recovery", () => {
     expect(await screen.findByText(/cloud config corrupt/)).toBeInTheDocument();
 
     const dirInput = await screen.findByLabelText("本地同步目录");
+    expect(dirInput).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    await waitFor(() => expect(dirInput).not.toBeDisabled());
     fireEvent.change(dirInput, { target: { value: "D:\\UnsavedCloud" } });
 
     // Switching tabs with unsaved cloud draft warns user instead of silently dropping

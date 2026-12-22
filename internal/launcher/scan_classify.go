@@ -17,8 +17,57 @@ var (
 	launchNameRe      = regexp.MustCompile(`(?i)(?:(?:^|[-_ .])(startgame|gamestart|launchgame|playgame|rungame|start|launch|launcher|game|play|run)(?:[-_ .0-9]|$)|启动(?:游戏)?|开始(?:游戏)?|运行(?:游戏)?)`)
 	maintenanceNameRe = regexp.MustCompile(`(?i)^(?:uninstall(?:er)?|unins\d*|uninst|.*(?:uninstall|uninstaller|卸载.*)|UnityCrashHandler(?:32|64)?|CrashReport(?:er|Client)?.*|BugReport(?:er)?.*|.*Debugger|OpenSaveFolder|delfile|CefSharp\.BrowserSubprocess|QtWebEngineProcess|createdump|LEProc|LEGUI|LEInstaller|Magpie|7z[ag]?|unrar|ffmpeg|ffprobe|aria2c|curl|wget|UE4?PrereqSetup.*|fontinstall.*|installfont.*|(?:vc_?|vcredist|dotnetfx|dotnet|ndp\d|directx|dxwebsetup|dxsetup|oalinst|physx|xnafx|prereq).*)$`)
 	chsNameRe         = regexp.MustCompile(`(?i)(?:chs|cht|(?:^|[-_ .(\[])(?:cn|sc|tc)(?:[-_ .)\]]|$)|汉化|简中|繁中|中文|简体)`)
-	genericEngineExeRe = regexp.MustCompile(`(?i)^(?:bgi|ethornell|siglusengine|reallive|krkr|kirikiri|nw|cs2|advhd|yuris|eagls|majiro|qlie|pal|softpal|game|start|app|client|engine|loader)$`)
+	genericEngineExeRe = regexp.MustCompile(`(?i)^(?:bgi|ethornell|siglusengine|reallive|krkr|kirikiri|cmvs|nw|cs2|advhd|yuris|eagls|majiro|qlie|pal|softpal|game|start|app|client|engine|loader)$`)
+	launchSuffixRe     = regexp.MustCompile(`(?i)(?:[-_ .(\[]?(?:chs|cht|cn|zh|sc|tc|jp|en|x64|x86|win64|win32|64|32)[)\]]?)+$`)
 )
+
+// isGenericLaunchStem reports whether an executable stem is a generic engine or
+// launcher name (e.g., SiglusEngine, BGI, cmvs, Game, StartGame, 启动游戏)
+// rather than a game-specific title.
+func isGenericLaunchStem(stem string) bool {
+	trimmed := strings.TrimSpace(stem)
+	if trimmed == "" {
+		return true
+	}
+	if genericEngineExeRe.MatchString(trimmed) {
+		return true
+	}
+	if loc := launchNameRe.FindStringIndex(trimmed); loc != nil && loc[0] == 0 && loc[1] == len(trimmed) {
+		return true
+	}
+	core := strings.Trim(launchSuffixRe.ReplaceAllString(trimmed, ""), "-_ .()[]")
+	if core == "" || core == trimmed {
+		return false
+	}
+	if genericEngineExeRe.MatchString(core) {
+		return true
+	}
+	loc := launchNameRe.FindStringIndex(core)
+	return loc != nil && loc[0] == 0 && loc[1] == len(core)
+}
+
+// InferTitleFromLaunchPath infers a human-friendly game title for a single launch
+// file. When the executable stem is a generic engine/launcher name and its parent
+// directory is not a filesystem/drive root, it falls back to the parent folder name;
+// otherwise it preserves the executable stem.
+func InferTitleFromLaunchPath(filePath string) string {
+	stem := strings.TrimSpace(strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath)))
+	dir := filepath.Clean(filepath.Dir(filePath))
+	parent := strings.TrimSpace(filepath.Base(dir))
+	hasValidParent := dir != "" && dir != "." && filepath.Dir(dir) != dir &&
+		parent != "" && parent != "." && parent != string(filepath.Separator)
+
+	if hasValidParent && isGenericLaunchStem(stem) {
+		return parent
+	}
+	if stem != "" {
+		return stem
+	}
+	if hasValidParent {
+		return parent
+	}
+	return ""
+}
 
 // CandidateClassification holds heuristic launch ranking for a discovered executable.
 type CandidateClassification struct {

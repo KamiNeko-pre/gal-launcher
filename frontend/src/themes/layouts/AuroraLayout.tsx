@@ -3,6 +3,7 @@ import { isGameNsfw } from "../../domain/nsfw";
 import { formatPlayTime } from "../../domain/playTime";
 import { useUiStore } from "../../stores/uiStore";
 import type { ThemeViewProps } from "../contract";
+import { HeroImageFallback, useGameHeroImage } from "../GameMediaFallback";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
@@ -61,7 +62,8 @@ export function AuroraLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
-  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
+  const hero = useGameHeroImage(selected, selectedImage);
+  const heroFrame = useNaturalAspectRatio(hero.resolvedSrc, selected);
 
   const list = viewMode === "collection" ? collectionGames : filteredGames;
   const idx = selected ? list.findIndex((g) => g.id === selected.id) : -1;
@@ -266,15 +268,15 @@ export function AuroraLayout({ view }: { view: ThemeViewProps }) {
                 {ghostLeftImg && <div className="ghost-cover left" data-nsfw={isGameNsfw(ghostLeft) ? "true" : undefined} data-manual-nsfw={ghostLeft?.nsfw === true ? "true" : undefined} style={{ backgroundImage: `url("${ghostLeftImg}")` }} />}
                 {ghostRightImg && <div className="ghost-cover right" data-nsfw={isGameNsfw(ghostRight) ? "true" : undefined} data-manual-nsfw={ghostRight?.nsfw === true ? "true" : undefined} style={{ backgroundImage: `url("${ghostRightImg}")` }} />}
                 <div
-                  className={selectedImage ? "cover-main has-image" : "cover-main is-empty"}
-                  style={selectedImage ? heroFrame.ratioStyle : undefined}
+                  className={hero.resolvedSrc ? "cover-main has-image" : "cover-main is-empty"}
+                  style={hero.resolvedSrc ? heroFrame.ratioStyle : undefined}
                 >
-                  <div className={selectedImage ? "cover-img has-image" : "cover-img is-empty"}>
-                    {selectedImage ? (
+                  <div className={hero.resolvedSrc ? "cover-img has-image" : "cover-img is-empty"}>
+                    {hero.resolvedSrc ? (
                       <img
                         ref={heroFrame.imgRef}
                         className="cover-art-img"
-                        src={selectedImage}
+                        src={hero.resolvedSrc}
                         style={heroFrame.imgStyle}
                         alt=""
                         loading="eager"
@@ -282,7 +284,10 @@ export function AuroraLayout({ view }: { view: ThemeViewProps }) {
                         draggable={false}
                         decoding="async"
                         onLoad={heroFrame.onLoad}
+                        onError={hero.onError}
                       />
+                    ) : hero.allFailed ? (
+                      <HeroImageFallback gameId={selected.id} />
                     ) : (
                       <div className="cover-empty">无封面</div>
                     )}

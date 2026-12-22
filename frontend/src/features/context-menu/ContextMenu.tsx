@@ -99,7 +99,23 @@ export function ContextMenu() {
   async function handleRemove() {
     closeContextMenu();
     try {
-      await softDeleteGames([gameRef.id], "context-menu");
+      const result = await softDeleteGames([gameRef.id], "context-menu");
+      if (result.removed.length === 0 || result.skipped.length > 0 || result.missing.length > 0) {
+        const reasons = [
+          ...result.skipped.map((item) => `已跳过（${item.id === gameRef.id ? gameRef.title : item.id}）：${item.reason}`),
+          ...result.missing.map((item) => `未找到（${item.id === gameRef.id ? gameRef.title : item.id}）：${item.reason}`)
+        ];
+        pushErrorNotice({
+          severity: "modal",
+          title: result.removed.length === 0 ? `未能将「${gameRef.title}」移入最近移除` : "移入最近移除部分未完成",
+          guidance:
+            result.removed.length === 0
+              ? "游戏记录未被移除。如游戏正在运行，请先退出游戏后再试。"
+              : `已移除 ${result.removed.length} 部，另有 ${result.skipped.length + result.missing.length} 项未能移除。`,
+          details: reasons.join("\n") || "后端未移除目标作品。"
+        });
+        return;
+      }
       showToast(`已将「${gameRef.title}」移入最近移除（30 天内可恢复）`);
     } catch (error) {
       pushErrorNotice({

@@ -382,7 +382,7 @@ describe("UX & P0 Bugfix Regressions", () => {
       )
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    fireEvent.click(screen.getByRole("button", { name: "测试网关连接" }));
     expect(probeSpy).toHaveBeenCalledWith("https://cover.example.com", "tok-123");
     expect(await screen.findByText(/缓存 15 条 \/ 60 图/)).toBeInTheDocument();
     expect(screen.getByText(/steamGridDB \/ igdb \/ cngal/)).toBeInTheDocument();

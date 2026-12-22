@@ -274,52 +274,11 @@ func ToVNDBPatch(
 	dev := strings.Join(devs, ", ")
 	release := CleanText(vn.Released)
 
-	descOrig := StripMarkup(vn.Description)
-	descHash := HashDescription(descOrig)
-
-	var transOut TranslationOutcome
-	if !domain.CanProviderServe(settings, "vndb", domain.CapabilityTranslation) {
-		transOut = TranslationOutcome{
-			Text:          descOrig,
-			Original:      descOrig,
-			DescriptionZh: game.DescriptionZh,
-			SourceHash:    descHash,
-			Status:        domain.TranslationEmpty,
-			UpdatedAt:     now.UTC().Format(time.RFC3339),
-		}
-	} else if !forceTranslation && game.DescriptionSourceHash == descHash && game.DescriptionZh != "" {
-		transOut = TranslationOutcome{
-			Text:          game.DescriptionZh,
-			Original:      descOrig,
-			DescriptionZh: game.DescriptionZh,
-			SourceHash:    descHash,
-			Status:        domain.TranslationSuccess,
-			UpdatedAt:     now.UTC().Format(time.RFC3339),
-		}
-	} else if translator != nil {
-		transOut = translator.TranslateDescription(ctx, settings, "vndb", descOrig, game.DescriptionZh, forceTranslation)
-	} else {
-		transOut = TranslationOutcome{
-			Text:          descOrig,
-			Original:      descOrig,
-			DescriptionZh: game.DescriptionZh,
-			SourceHash:    descHash,
-			Status:        domain.TranslationFailed,
-			UpdatedAt:     now.UTC().Format(time.RFC3339),
-		}
-	}
-
-	displayDesc := transOut.DescriptionZh
-	if displayDesc == "" || transOut.Status == domain.TranslationEmpty || transOut.Status == domain.TranslationFailed {
-		if transOut.Status == domain.TranslationFailed && game.DescriptionZh != "" {
-			displayDesc = game.DescriptionZh
-		} else {
-			displayDesc = descOrig
-		}
-	}
-
 	src := "vndb"
 	srcID := vn.ID
+	descOrig := StripMarkup(vn.Description)
+	displayDesc, descHash, transOut := resolveRebindDescription(ctx, game, src, srcID, "vndb", descOrig, settings, translator, forceTranslation, now)
+
 	conf := confidence
 	tags := PickVNDBTags(vn)
 	updatedAt := now.UTC().Format(time.RFC3339)

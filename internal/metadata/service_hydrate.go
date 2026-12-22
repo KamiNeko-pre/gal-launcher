@@ -53,8 +53,11 @@ func (s *Service) HydrateCandidate(
 		if detail == nil {
 			return domain.GamePatch{}, domain.NewError(domain.ErrNoMatch, "未找到月幕候选条目")
 		}
-		patch = ToYmGalPatch(game, *detail, candidate.Confidence, settings, s.now())
-		invalidateOldRating(&patch, game, "ymgal", strconv.FormatInt(detail.GID, 10))
+		now := s.now()
+		srcID := strconv.FormatInt(detail.GID, 10)
+		patch = ToYmGalPatch(game, *detail, candidate.Confidence, settings, now)
+		applyHydrateDescription(ctx, &patch, game, "ymgal", srcID, CleanText(StripMarkup(detail.Introduction)), settings, s.Translator, forceTranslation, now)
+		invalidateOldRating(&patch, game, "ymgal", srcID)
 
 	case "steam":
 		if s.Steam == nil {
@@ -82,8 +85,15 @@ func (s *Service) HydrateCandidate(
 		if detail == nil {
 			return domain.GamePatch{}, domain.NewError(domain.ErrNoMatch, "未找到 Steam 候选条目")
 		}
-		patch = ToSteamPatch(game, *detail, candidate.Confidence, settings, s.now())
-		invalidateOldRating(&patch, game, "steam", strconv.Itoa(detail.AppID))
+		now := s.now()
+		srcID := strconv.Itoa(detail.AppID)
+		patch = ToSteamPatch(game, *detail, candidate.Confidence, settings, now)
+		desc := CleanText(StripMarkup(detail.ShortDescription))
+		if desc == "" {
+			desc = CleanText(StripMarkup(detail.AboutTheGame))
+		}
+		applyHydrateDescription(ctx, &patch, game, "steam", srcID, desc, settings, s.Translator, forceTranslation, now)
+		invalidateOldRating(&patch, game, "steam", srcID)
 
 	case "dlsite":
 		if s.DLsite == nil {
@@ -107,7 +117,9 @@ func (s *Service) HydrateCandidate(
 		if prod == nil {
 			return domain.GamePatch{}, domain.NewError(domain.ErrNoMatch, "未找到 DLsite 候选条目")
 		}
-		patch = ToDLsitePatch(game, *prod, candidate.Confidence, settings, s.now())
+		now := s.now()
+		patch = ToDLsitePatch(game, *prod, candidate.Confidence, settings, now)
+		applyHydrateDescription(ctx, &patch, game, "dlsite", prod.WorkNo, prod.IntroS, settings, s.Translator, forceTranslation, now)
 		invalidateOldRating(&patch, game, "dlsite", prod.WorkNo)
 
 	case "galgamewiki":
@@ -291,20 +303,31 @@ func (s *Service) RefreshTranslation(
 	game domain.Game,
 	settings domain.ProviderSettings,
 ) (domain.GamePatch, error) {
+	patch, _, err := s.RefreshTranslationWithOutcome(ctx, game, settings)
+	return patch, err
+}
+
+// RefreshTranslationWithOutcome behaves like RefreshTranslation while also
+// returning the full TranslationOutcome (including provider failure details).
+func (s *Service) RefreshTranslationWithOutcome(
+	ctx context.Context,
+	game domain.Game,
+	settings domain.ProviderSettings,
+) (domain.GamePatch, TranslationOutcome, error) {
 	providerID := ProviderIDForSource(game.MetadataSource)
 	if providerID != "" {
 		if !domain.CanProviderServe(settings, providerID, domain.CapabilityTranslation) {
-			return domain.GamePatch{}, domain.NewError(domain.ErrValidation, "该资料来源的简介翻译已关闭")
+			return domain.GamePatch{}, TranslationOutcome{}, domain.NewError(domain.ErrValidation, "该资料来源的简介翻译已关闭")
 		}
 	} else if len(domain.ActiveProvidersFor(settings, domain.CapabilityTranslation)) == 0 {
-		return domain.GamePatch{}, domain.NewError(domain.ErrValidation, "所有资料源的简介翻译已关闭")
+		return domain.GamePatch{}, TranslationOutcome{}, domain.NewError(domain.ErrValidation, "所有资料源的简介翻译已关闭")
 	}
 	sourceText := game.DescriptionOriginal
 	if sourceText == "" {
 		sourceText = game.Description
 	}
 	if s.Translator == nil {
-		return domain.GamePatch{}, domain.NewError(domain.ErrValidation, "翻译器未配置")
+		return domain.GamePatch{}, TranslationOutcome{}, domain.NewError(domain.ErrValidation, "翻译器未配置")
 	}
 	out := s.Translator.TranslateDescription(ctx, settings, providerID, sourceText, game.DescriptionZh, true)
 	updatedAt := s.now().UTC().Format(time.RFC3339)
@@ -316,5 +339,151 @@ func (s *Service) RefreshTranslation(
 		TranslationUpdatedAt:  &out.UpdatedAt,
 		DescriptionSourceHash: &out.SourceHash,
 		UpdatedAt:             &updatedAt,
-	}, nil
+	}, out, nil
+}
+
+func isDifferentMetadataWork(game domain.Game, source, sourceID string) bool {
+	oldSrc := strings.ToLower(strings.TrimSpace(game.MetadataSource))
+	oldID := strings.TrimSpace(game.MetadataSourceID)
+	if oldSrc == "" && oldID == "" {
+		return false
+	}
+	nextSrc := strings.ToLower(strings.TrimSpace(source))
+	nextID := strings.TrimSpace(sourceID)
+	return oldSrc != nextSrc || oldID != nextID
+}
+
+func resolveRebindDescription(
+	ctx context.Context,
+	game domain.Game,
+	source string,
+	sourceID string,
+	providerCapID string,
+	descOrig string,
+	settings domain.ProviderSettings,
+	translator *Translator,
+	forceTranslation bool,
+	now time.Time,
+) (displayDesc string, descHash string, transOut TranslationOutcome) {
+	descHash = HashDescription(descOrig)
+	updatedAt := now.UTC().Format(time.RFC3339)
+	differentWork := isDifferentMetadataWork(game, source, sourceID)
+	prevZh := game.DescriptionZh
+	if differentWork {
+		prevZh = ""
+	}
+
+	translationAllowed := false
+	if providerCapID != "" {
+		translationAllowed = domain.CanProviderServe(settings, providerCapID, domain.CapabilityTranslation)
+	} else {
+		translationAllowed = len(domain.ActiveProvidersFor(settings, domain.CapabilityTranslation)) > 0
+	}
+
+	if descOrig == "" {
+		transOut = TranslationOutcome{
+			Text:          "",
+			Original:      "",
+			DescriptionZh: prevZh,
+			SourceHash:    descHash,
+			Status:        domain.TranslationEmpty,
+			UpdatedAt:     updatedAt,
+		}
+		return "", descHash, transOut
+	}
+	if IsAlreadyChinese(descOrig) {
+		transOut = TranslationOutcome{
+			Text:          descOrig,
+			Original:      descOrig,
+			DescriptionZh: descOrig,
+			SourceHash:    descHash,
+			Status:        domain.TranslationAlreadyZh,
+			UpdatedAt:     updatedAt,
+		}
+		return descOrig, descHash, transOut
+	}
+	if !translationAllowed {
+		transOut = TranslationOutcome{
+			Text:          descOrig,
+			Original:      descOrig,
+			DescriptionZh: prevZh,
+			SourceHash:    descHash,
+			Status:        domain.TranslationEmpty,
+			UpdatedAt:     updatedAt,
+		}
+	} else if !forceTranslation && !differentWork && game.DescriptionSourceHash == descHash && prevZh != "" {
+		transOut = TranslationOutcome{
+			Text:          prevZh,
+			Original:      descOrig,
+			DescriptionZh: prevZh,
+			SourceHash:    descHash,
+			Status:        domain.TranslationSuccess,
+			UpdatedAt:     updatedAt,
+		}
+	} else if translator != nil {
+		transOut = translator.TranslateDescription(ctx, settings, providerCapID, descOrig, prevZh, forceTranslation)
+	} else {
+		status := domain.TranslationFailed
+		if providerCapID == "" {
+			status = domain.TranslationEmpty
+		}
+		transOut = TranslationOutcome{
+			Text:          descOrig,
+			Original:      descOrig,
+			DescriptionZh: prevZh,
+			SourceHash:    descHash,
+			Status:        status,
+			UpdatedAt:     updatedAt,
+		}
+	}
+
+	displayDesc = transOut.DescriptionZh
+	if displayDesc == "" || transOut.Status == domain.TranslationEmpty || transOut.Status == domain.TranslationFailed {
+		if transOut.Status == domain.TranslationFailed && prevZh != "" {
+			displayDesc = prevZh
+		} else {
+			displayDesc = descOrig
+		}
+	}
+	return displayDesc, descHash, transOut
+}
+
+func applyHydrateDescription(
+	ctx context.Context,
+	patch *domain.GamePatch,
+	game domain.Game,
+	source string,
+	sourceID string,
+	descOrig string,
+	settings domain.ProviderSettings,
+	translator *Translator,
+	forceTranslation bool,
+	now time.Time,
+) {
+	differentWork := isDifferentMetadataWork(game, source, sourceID)
+	if descOrig == "" {
+		if differentWork && game.DescriptionZh != "" {
+			empty := ""
+			emptyHash := HashDescription("")
+			emptyStatus := domain.TranslationEmpty
+			updatedAt := now.UTC().Format(time.RFC3339)
+			patch.Description = &empty
+			patch.DescriptionOriginal = &empty
+			patch.DescriptionZh = &empty
+			patch.DescriptionSourceHash = &emptyHash
+			patch.TranslationStatus = &emptyStatus
+			patch.TranslationUpdatedAt = &updatedAt
+		}
+		return
+	}
+	if IsAlreadyChinese(descOrig) {
+		return
+	}
+	displayDesc, descHash, transOut := resolveRebindDescription(ctx, game, source, sourceID, "", descOrig, settings, translator, forceTranslation, now)
+	patch.Description = &displayDesc
+	patch.DescriptionOriginal = &descOrig
+	patch.DescriptionZh = &transOut.DescriptionZh
+	patch.TranslationStatus = &transOut.Status
+	patch.TranslationUpdatedAt = &transOut.UpdatedAt
+	patch.DescriptionSourceHash = &descHash
 }

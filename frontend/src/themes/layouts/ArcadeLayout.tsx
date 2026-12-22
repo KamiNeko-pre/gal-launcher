@@ -4,6 +4,7 @@ import { isGameNsfw } from "../../domain/nsfw";
 import { formatPlayTime } from "../../domain/playTime";
 import { useUiStore } from "../../stores/uiStore";
 import type { ThemeViewProps } from "../contract";
+import { HeroImageFallback, useGameHeroImage } from "../GameMediaFallback";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
@@ -71,7 +72,8 @@ export function ArcadeLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
-  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
+  const hero = useGameHeroImage(selected, selectedImage);
+  const heroFrame = useNaturalAspectRatio(hero.resolvedSrc, selected);
 
   const [clock, setClock] = useState(formatMinuteClock);
   useEffect(() => {
@@ -262,13 +264,13 @@ export function ArcadeLayout({ view }: { view: ThemeViewProps }) {
               <div className="game-view">
                 <div className="poster-slot">
                   <div
-                    className={selectedImage ? "poster has-image" : "poster is-empty"}
-                    style={selectedImage ? heroFrame.ratioStyle : undefined}
+                    className={hero.resolvedSrc ? "poster has-image" : "poster is-empty"}
+                    style={hero.resolvedSrc ? heroFrame.ratioStyle : undefined}
                   >
-                    {selectedImage ? (
+                    {hero.resolvedSrc ? (
                       <img
                         ref={heroFrame.imgRef}
-                        src={selectedImage}
+                        src={hero.resolvedSrc}
                         style={heroFrame.imgStyle}
                         alt=""
                         loading="eager"
@@ -276,7 +278,10 @@ export function ArcadeLayout({ view }: { view: ThemeViewProps }) {
                         fetchPriority="high"
                         draggable={false}
                         onLoad={heroFrame.onLoad}
+                        onError={hero.onError}
                       />
+                    ) : hero.allFailed ? (
+                      <HeroImageFallback gameId={selected.id} />
                     ) : (
                       <div className="poster-empty">NO SIGNAL</div>
                     )}

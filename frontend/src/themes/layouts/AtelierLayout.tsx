@@ -4,6 +4,7 @@ import { isGameNsfw } from "../../domain/nsfw";
 import { formatPlayTime } from "../../domain/playTime";
 import { useUiStore } from "../../stores/uiStore";
 import type { ThemeViewProps } from "../contract";
+import { HeroImageFallback, useGameHeroImage } from "../GameMediaFallback";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
@@ -61,7 +62,8 @@ export function AtelierLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
-  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
+  const hero = useGameHeroImage(selected, selectedImage);
+  const heroFrame = useNaturalAspectRatio(hero.resolvedSrc, selected);
 
   const list = viewMode === "collection" ? collectionGames : filteredGames;
   const no = selected ? Math.max(1, list.findIndex((g) => g.id === selected.id) + 1) : 0;
@@ -199,14 +201,14 @@ export function AtelierLayout({ view }: { view: ThemeViewProps }) {
             <div className="washi top" />
             <div className="ph-slot">
               <div
-                className={selectedImage ? "ph has-image" : "ph is-empty"}
-                style={selectedImage ? heroFrame.ratioStyle : undefined}
+                className={hero.resolvedSrc ? "ph has-image" : "ph is-empty"}
+                style={hero.resolvedSrc ? heroFrame.ratioStyle : undefined}
               >
-                {selectedImage ? (
+                {hero.resolvedSrc ? (
                   <img
                     ref={heroFrame.imgRef}
                     className="ph-img"
-                    src={selectedImage}
+                    src={hero.resolvedSrc}
                     style={heroFrame.imgStyle}
                     alt=""
                     loading="eager"
@@ -214,7 +216,10 @@ export function AtelierLayout({ view }: { view: ThemeViewProps }) {
                     draggable={false}
                     decoding="async"
                     onLoad={heroFrame.onLoad}
+                    onError={hero.onError}
                   />
+                ) : hero.allFailed ? (
+                  <HeroImageFallback gameId={selected.id} />
                 ) : (
                   <div className="ph-empty">no photo</div>
                 )}

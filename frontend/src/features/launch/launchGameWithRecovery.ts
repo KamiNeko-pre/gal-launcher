@@ -41,6 +41,26 @@ export function showSteamUnobservedNotice(gameId: string, root?: string, message
   });
 }
 
+function pushIntegrationWarningNotice(gameId: string, warning: string): void {
+  const { pushErrorNotice, setIsThemeOpen } = useUiStore.getState();
+  pushErrorNotice({
+    id: `launch-integration-warning-${gameId}`,
+    severity: "banner",
+    code: "INTEGRATION_WARNING",
+    title: "游戏已启动，但增强工具联动出现异常",
+    guidance: warning,
+    actions: [
+      {
+        label: "前往工具设置",
+        variant: "primary",
+        run: () => {
+          setIsThemeOpen(true, "tools");
+        }
+      }
+    ]
+  });
+}
+
 /**
  * Shared launch entrypoint used by ThemeHost, ContextMenu, and Gamepad controls.
  * Handles wishlist/archived guards and actionable one-click launch recovery.
@@ -108,12 +128,12 @@ export async function launchGameWithRecovery(game: Game): Promise<void> {
         setLaunchingGameId(null);
         if (result.recovery === "select-launch-file" && game.executablePath?.toLowerCase().startsWith("steam://")) {
           showSteamUnobservedNotice(game.id, result.suggestedWorkingDirectory, result.details || result.integrationWarning);
-          if (result.integrationWarning) showToast(result.integrationWarning);
+          if (result.integrationWarning) pushIntegrationWarningNotice(game.id, result.integrationWarning);
           return;
         }
         if (!result.integrationWarning) showToast("已向 Steam 发送启动请求");
       }
-      if (result.integrationWarning) showToast(result.integrationWarning);
+      if (result.integrationWarning) pushIntegrationWarningNotice(game.id, result.integrationWarning);
       return;
     }
 

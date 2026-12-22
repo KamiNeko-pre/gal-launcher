@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -170,6 +171,7 @@ type TranslationOutcome struct {
 	UsedFallback  bool
 	FromCache     bool
 	UpdatedAt     string
+	ErrMessage    string
 }
 
 // Translator translates descriptions across chunked providers with caching and
@@ -246,6 +248,7 @@ func (t *Translator) TranslateDescription(
 			SourceHash:    hash,
 			Status:        domain.TranslationFailed,
 			UpdatedAt:     updatedAt,
+			ErrMessage:    "翻译服务未配置",
 		}
 	}
 
@@ -274,6 +277,7 @@ func (t *Translator) TranslateDescription(
 	translatedParts := make([]string, len(chunks))
 	failedChunks := 0
 	usedFallback := false
+	var lastErrMsg string
 
 	for i, chunk := range chunks {
 		if ctx.Err() != nil {
@@ -284,6 +288,7 @@ func (t *Translator) TranslateDescription(
 				SourceHash:    hash,
 				Status:        domain.TranslationFailed,
 				UpdatedAt:     updatedAt,
+				ErrMessage:    ctx.Err().Error(),
 			}
 		}
 
@@ -292,6 +297,12 @@ func (t *Translator) TranslateDescription(
 			cand, status, err := t.Primary.TranslateChunk(ctx, chunk)
 			if err == nil && status == domain.NetStatusSuccess && AcceptableTranslation(chunk, cand) {
 				outChunk = strings.TrimSpace(cand)
+			} else if err != nil && strings.TrimSpace(err.Error()) != "" {
+				lastErrMsg = strings.TrimSpace(err.Error())
+			} else if status != domain.NetStatusSuccess {
+				lastErrMsg = fmt.Sprintf("翻译服务返回状态异常（%s）", status)
+			} else {
+				lastErrMsg = "翻译服务返回空内容或无效译文"
 			}
 		}
 		if outChunk == "" && t.Fallback != nil {
@@ -299,6 +310,8 @@ func (t *Translator) TranslateDescription(
 			if fbErr == nil && cand != "" {
 				outChunk = cand
 				usedFallback = fbUsed
+			} else if fbErr != nil && strings.TrimSpace(fbErr.Error()) != "" {
+				lastErrMsg = strings.TrimSpace(fbErr.Error())
 			}
 		}
 		if outChunk == "" {
@@ -318,6 +331,7 @@ func (t *Translator) TranslateDescription(
 			Status:        domain.TranslationFailed,
 			UsedFallback:  usedFallback,
 			UpdatedAt:     updatedAt,
+			ErrMessage:    lastErrMsg,
 		}
 	}
 
@@ -348,8 +362,17 @@ func (t *Translator) TranslateDescription(
 	}
 
 	descZh := joined
-	if status == domain.TranslationPartial && existingZh != "" {
-		descZh = existingZh
+	errMsg := ""
+	if status == domain.TranslationPartial {
+		errMsg = lastErrMsg
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("共有 %d/%d 段翻译失败", failedChunks, len(chunks))
+		}
+		// Never report "partial" when the partial output is discarded in favor of existingZh.
+		if existingZh != "" {
+			descZh = existingZh
+			status = domain.TranslationFailed
+		}
 	}
 	return TranslationOutcome{
 		Text:          joined,
@@ -359,6 +382,7 @@ func (t *Translator) TranslateDescription(
 		Status:        status,
 		UsedFallback:  usedFallback,
 		UpdatedAt:     updatedAt,
+		ErrMessage:    errMsg,
 	}
 }
 
@@ -366,8 +390,14 @@ func translateWithFallback(ctx context.Context, fb TranslateProvider, chunk stri
 	fbLimit := fb.MaxChunkRunes()
 	if fbLimit <= 0 || utf8.RuneCountInString(chunk) <= fbLimit {
 		cand, status, err := fb.TranslateChunk(ctx, chunk)
-		if err != nil || status != domain.NetStatusSuccess || !AcceptableTranslation(chunk, cand) {
+		if err != nil {
 			return "", false, err
+		}
+		if status != domain.NetStatusSuccess {
+			return "", false, fmt.Errorf("备选翻译返回状态异常（%s）", status)
+		}
+		if !AcceptableTranslation(chunk, cand) {
+			return "", false, fmt.Errorf("备选翻译返回空内容或无效译文")
 		}
 		return strings.TrimSpace(cand), true, nil
 	}
@@ -381,8 +411,14 @@ func translateWithFallback(ctx context.Context, fb TranslateProvider, chunk stri
 			return "", false, ctx.Err()
 		}
 		cand, status, err := fb.TranslateChunk(ctx, sub)
-		if err != nil || status != domain.NetStatusSuccess || !AcceptableTranslation(sub, cand) {
+		if err != nil {
 			return "", false, err
+		}
+		if status != domain.NetStatusSuccess {
+			return "", false, fmt.Errorf("备选翻译返回状态异常（%s）", status)
+		}
+		if !AcceptableTranslation(sub, cand) {
+			return "", false, fmt.Errorf("备选翻译返回空内容或无效译文")
 		}
 		parts = append(parts, strings.TrimSpace(cand))
 	}

@@ -72,17 +72,32 @@ func CollectTitleVariants(game domain.Game) []string {
 			raw = append(raw, c)
 		}
 	}
-	if len(raw) == 0 {
-		if base := CleanText(filepath.Base(game.InstallPath)); base != "" && base != "." && base != string(filepath.Separator) {
-			raw = append(raw, base)
+	hasUsable := false
+	for _, v := range raw {
+		if !IsGenericSearchText(v) {
+			hasUsable = true
+			break
+		}
+	}
+	if !hasUsable {
+		var fallback []string
+		if cleaned := filepath.Clean(CleanText(game.InstallPath)); cleaned != "" && cleaned != "." && filepath.Dir(cleaned) != cleaned {
+			if base := CleanText(filepath.Base(cleaned)); base != "" && base != "." && base != string(filepath.Separator) {
+				fallback = append(fallback, base)
+			}
 		}
 		if exe := CleanText(game.ExecutablePath); exe != "" {
 			base := filepath.Base(exe)
 			ext := filepath.Ext(base)
 			stem := CleanText(strings.TrimSuffix(base, ext))
 			if stem != "" {
-				raw = append(raw, stem)
+				fallback = append(fallback, stem)
 			}
+		}
+		if len(raw) == 0 {
+			raw = fallback
+		} else {
+			raw = append(fallback, raw...)
 		}
 	}
 	return dedupeStrings(raw)
@@ -191,7 +206,7 @@ func isValidShortCJKQuery(s string) bool {
 	if len(runes) != 2 {
 		return false
 	}
-	if _, bad := genericSearchTerms[norm]; bad {
+	if _, bad := normalizedGenericSearchTerms[norm]; bad {
 		return false
 	}
 	for _, r := range runes {

@@ -74,10 +74,12 @@ func (s *MetadataService) GetLLMTranslatorSettings() (LLMTranslatorSettings, err
 	}
 
 	plainKey := ""
-	if stored.EncryptedAPIKey != "" {
-		if dec, decErr := win32.UnprotectBase64(stored.EncryptedAPIKey); decErr == nil {
-			plainKey = dec
+	if strings.TrimSpace(stored.EncryptedAPIKey) != "" {
+		dec, decErr := win32.UnprotectBase64(stored.EncryptedAPIKey)
+		if decErr != nil {
+			return LLMTranslatorSettings{}, domain.WrapError(domain.ErrIO, "decrypt-llm-key", "解密已保存的 LLM API Key 失败，请重新填写或清除 API Key", "", decErr)
 		}
+		plainKey = dec
 	}
 	s.applyTranslatorConfig(stored, plainKey)
 
@@ -85,7 +87,7 @@ func (s *MetadataService) GetLLMTranslatorSettings() (LLMTranslatorSettings, err
 		Enabled:        stored.Enabled,
 		Endpoint:       stored.Endpoint,
 		Model:          stored.Model,
-		HasAPIKey:      strings.TrimSpace(stored.EncryptedAPIKey) != "",
+		HasAPIKey:      strings.TrimSpace(plainKey) != "",
 		TargetLanguage: stored.TargetLanguage,
 		TimeoutMs:      stored.TimeoutMs,
 	}, nil
@@ -116,7 +118,9 @@ func (s *MetadataService) SaveLLMTranslatorSettings(req SaveLLMTranslatorSetting
 	}
 
 	var prev storedLLMTranslatorSettings
-	_, _ = readAppSettingValue(repo, settingKeyLLMTranslatorSettings, &prev)
+	if _, err := readAppSettingValue(repo, settingKeyLLMTranslatorSettings, &prev); err != nil {
+		return LLMTranslatorSettings{}, err
+	}
 
 	encKey := prev.EncryptedAPIKey
 	plainKey := ""
@@ -130,9 +134,11 @@ func (s *MetadataService) SaveLLMTranslatorSettings(req SaveLLMTranslatorSetting
 		encKey = protected
 		plainKey = trimmedKey
 	} else if encKey != "" {
-		if dec, decErr := win32.UnprotectBase64(encKey); decErr == nil {
-			plainKey = dec
+		dec, decErr := win32.UnprotectBase64(encKey)
+		if decErr != nil {
+			return LLMTranslatorSettings{}, domain.WrapError(domain.ErrIO, "decrypt-llm-key", "解密现有 LLM API Key 失败，请重新填写或勾选清除 API Key", "", decErr)
 		}
+		plainKey = dec
 	}
 
 	next := storedLLMTranslatorSettings{

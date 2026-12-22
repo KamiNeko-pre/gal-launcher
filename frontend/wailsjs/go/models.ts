@@ -190,10 +190,31 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class ArchiveRemoteCoverFailure {
+	    gameId?: string;
+	    gameTitle?: string;
+	    field?: string;
+	    url: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ArchiveRemoteCoverFailure(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.gameId = source["gameId"];
+	        this.gameTitle = source["gameTitle"];
+	        this.field = source["field"];
+	        this.url = source["url"];
+	        this.reason = source["reason"];
+	    }
+	}
 	export class ArchiveRemoteCoversResult {
 	    archived: number;
 	    failed: number;
 	    updatedGames: number;
+	    failures?: ArchiveRemoteCoverFailure[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ArchiveRemoteCoversResult(source);
@@ -204,7 +225,26 @@ export namespace app {
 	        this.archived = source["archived"];
 	        this.failed = source["failed"];
 	        this.updatedGames = source["updatedGames"];
+	        this.failures = this.convertValues(source["failures"], ArchiveRemoteCoverFailure);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ImportItemFailure {
 	    index: number;
@@ -520,6 +560,8 @@ export namespace app {
 	export class OpenBangumiResult {
 	    game: domain.Game;
 	    url: string;
+	    matched: boolean;
+	    error?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new OpenBangumiResult(source);
@@ -529,6 +571,8 @@ export namespace app {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.game = this.convertValues(source["game"], domain.Game);
 	        this.url = source["url"];
+	        this.matched = source["matched"];
+	        this.error = source["error"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

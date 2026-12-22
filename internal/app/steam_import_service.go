@@ -181,6 +181,21 @@ func (s *ImportService) ImportSteamGames(items []domain.SteamImportSelection) (d
 		Created: []domain.Game{},
 		Updated: []domain.Game{},
 	}
+	var syncErrs []string
+	var firstSyncErr error
+	recordSyncErr := func(appID int, title string, err error) {
+		if err == nil {
+			return
+		}
+		if firstSyncErr == nil {
+			firstSyncErr = err
+		}
+		label := strings.TrimSpace(title)
+		if label == "" {
+			label = fmt.Sprintf("App %d", appID)
+		}
+		syncErrs = append(syncErrs, fmt.Sprintf("%s (%d): %v", label, appID, err))
+	}
 
 	for _, item := range items {
 		if item.AppID <= 0 {
@@ -240,7 +255,9 @@ func (s *ImportService) ImportSteamGames(items []domain.SteamImportSelection) (d
 			if pErr != nil {
 				return out, pErr
 			}
-			_ = repo.SyncSteamColumns(ctx, updated.ID, updated.SteamAppID, updated.SteamPlaySeconds, updated.SteamSyncedAt, updated.Archived)
+			if syncErr := repo.SyncSteamColumns(ctx, updated.ID, updated.SteamAppID, updated.SteamPlaySeconds, updated.SteamSyncedAt, updated.Archived); syncErr != nil {
+				recordSyncErr(updated.SteamAppID, updated.Title, syncErr)
+			}
 			ix.record(updated)
 			out.Updated = append(out.Updated, updated)
 			continue
@@ -282,11 +299,16 @@ func (s *ImportService) ImportSteamGames(items []domain.SteamImportSelection) (d
 		if err := repo.UpsertGame(ctx, game); err != nil {
 			return out, err
 		}
-		_ = repo.SyncSteamColumns(ctx, game.ID, game.SteamAppID, game.SteamPlaySeconds, game.SteamSyncedAt, game.Archived)
+		if syncErr := repo.SyncSteamColumns(ctx, game.ID, game.SteamAppID, game.SteamPlaySeconds, game.SteamSyncedAt, game.Archived); syncErr != nil {
+			recordSyncErr(game.SteamAppID, game.Title, syncErr)
+		}
 		ix.record(game)
 		out.Created = append(out.Created, game)
 	}
 
+	if len(syncErrs) > 0 {
+		return out, domain.WrapError(domain.ErrIO, "sync-steam-columns", "部分游戏 Steam 统计列同步失败："+strings.Join(syncErrs, "；"), "", firstSyncErr)
+	}
 	return out, nil
 }
 

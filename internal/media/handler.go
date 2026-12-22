@@ -104,16 +104,42 @@ func (h *mediaHandler) serveScaled(w http.ResponseWriter, r *http.Request, defau
 		}
 	}
 	if h.thumbs == nil {
-		h.writeFile(w, r, srcPath, contentTypeForExt(filepath.Ext(srcPath)), "", cacheControl)
+		_, ct, vErr := ValidateImageFile(srcPath)
+		if vErr != nil {
+			h.writeMediaValidationError(w, vErr)
+			return
+		}
+		if ct == "" {
+			ct = contentTypeForExt(filepath.Ext(srcPath))
+		}
+		h.writeFile(w, r, srcPath, ct, "", cacheControl)
 		return
 	}
 	res, err := h.thumbs.GetOrCreate(srcPath, width)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			http.Error(w, "image not found", http.StatusNotFound)
+		if isCacheWriteIOError(err) {
+			_, ct, vErr := ValidateImageFile(srcPath)
+			if vErr != nil {
+				h.writeMediaValidationError(w, vErr)
+				return
+			}
+			if ct == "" {
+				ct = contentTypeForExt(filepath.Ext(srcPath))
+			}
+			w.Header().Set("X-Media-Fallback", "original-io-error")
+			h.writeFile(w, r, srcPath, ct, "", "no-cache, must-revalidate")
 			return
 		}
-		if code, ok := domain.ErrorCodeOf(err); ok && code == domain.ErrNotFound {
+		if code, ok := domain.ErrorCodeOf(err); ok {
+			switch code {
+			case domain.ErrNotFound:
+				http.Error(w, "image not found", http.StatusNotFound)
+				return
+			case domain.ErrValidation, domain.ErrUnsupportedFormat:
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
 			http.Error(w, "image not found", http.StatusNotFound)
 			return
 		}
@@ -133,11 +159,53 @@ func (h *mediaHandler) serveRaw(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
+	_, ct, vErr := ValidateImageFile(srcPath)
+	if vErr != nil {
+		h.writeMediaValidationError(w, vErr)
+		return
+	}
+	if ct == "" {
+		ct = contentTypeForExt(filepath.Ext(srcPath))
+	}
 	cacheControl := "no-cache, must-revalidate"
 	if isImmutable {
 		cacheControl = "public, max-age=31536000, immutable"
 	}
-	h.writeFile(w, r, srcPath, contentTypeForExt(filepath.Ext(srcPath)), "", cacheControl)
+	h.writeFile(w, r, srcPath, ct, "", cacheControl)
+}
+
+func (h *mediaHandler) writeMediaValidationError(w http.ResponseWriter, err error) {
+	if errors.Is(err, os.ErrNotExist) {
+		http.Error(w, "image not found", http.StatusNotFound)
+		return
+	}
+	if code, ok := domain.ErrorCodeOf(err); ok {
+		switch code {
+		case domain.ErrNotFound:
+			http.Error(w, "image not found", http.StatusNotFound)
+			return
+		case domain.ErrValidation, domain.ErrUnsupportedFormat:
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		case domain.ErrPathInvalid:
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+	}
+	http.Error(w, "cannot read image", http.StatusInternalServerError)
+}
+
+func isCacheWriteIOError(err error) bool {
+	var de *domain.DomainError
+	if !errors.As(err, &de) || de == nil || de.Code != domain.ErrIO {
+		return false
+	}
+	switch de.Kind {
+	case "mkdir-cache", "write-cache", "rename-cache":
+		return true
+	default:
+		return false
+	}
 }
 
 func (h *mediaHandler) writeFile(
@@ -302,7 +370,7 @@ func isAbsoluteMediaPath(p string) bool {
 
 func isSupportedMediaPath(p string) bool {
 	ext := strings.ToLower(filepath.Ext(p))
-	return supportedImageExtensions[ext] || ext == ".ico"
+	return supportedImageExtensions[ext]
 }
 
 func normalizeRoots(roots []string) []string {

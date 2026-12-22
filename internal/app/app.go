@@ -91,6 +91,7 @@ type Container struct {
 	scanMu        sync.Mutex
 	scanCancel    context.CancelFunc
 	scanSeq       uint64
+	autoBackupWG  sync.WaitGroup
 	instanceLock  io.Closer
 	perfStart     time.Time
 	mediaMu       sync.RWMutex
@@ -330,9 +331,8 @@ func (c *Container) runStartupBackgroundTasks() {
 		c.emitter.Emit("library:installStatusBatch", updates)
 	}
 
-	if report, recErr := c.Sessions.RecoverSessions(ctx, true); recErr == nil && len(report.RecoveredSessions) > 0 {
-		c.emitter.Emit("session:recovered", report.RecoveredSessions)
-	}
+	report, recErr := c.Sessions.RecoverSessions(ctx, true)
+	c.emitSessionRecoveryOutcome(report, recErr)
 
 	if c.MetaQueue != nil {
 		summary := c.MetaQueue.Summary()

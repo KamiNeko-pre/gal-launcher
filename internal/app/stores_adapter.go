@@ -154,12 +154,20 @@ func (c *Container) wireRepoSubsystems(repo *storage.Repository) error {
 				"totalPlaySeconds": ev.TotalPlaySeconds,
 				"sessions":         ev.Sessions,
 			}
-			if r, bErr := c.requireRepo(); bErr == nil {
-				if g, gErr := r.GetGame(context.Background(), ev.GameID); gErr == nil {
-					payload["game"] = g
-					if len(g.SavePaths) > 0 {
-						go c.runAutoBackupOnExit(g)
-					}
+			if r, bErr := c.requireRepo(); bErr != nil {
+				c.emitter.Emit("backup:autoFailed", map[string]any{
+					"gameId":  ev.GameID,
+					"message": "自动备份跳过：无法访问游戏库（" + bErr.Message + "）",
+				})
+			} else if g, gErr := r.GetGame(context.Background(), ev.GameID); gErr != nil {
+				c.emitter.Emit("backup:autoFailed", map[string]any{
+					"gameId":  ev.GameID,
+					"message": "自动备份跳过：读取游戏信息失败（" + gErr.Error() + "）",
+				})
+			} else {
+				payload["game"] = g
+				if len(g.SavePaths) > 0 {
+					c.startAutoBackupOnExit(g)
 				}
 			}
 			c.emitter.Emit("session:ended", payload)
@@ -173,11 +181,35 @@ func (c *Container) wireRepoSubsystems(repo *storage.Repository) error {
 				"error":           err.Error(),
 			})
 		},
+		OnSnapshotWarning: func(sessionID, stage string, err error) {
+			gameID := ""
+			if c.Sessions != nil {
+				for _, obs := range c.Sessions.ActiveSessions() {
+					if obs.SessionID == sessionID {
+						gameID = obs.GameID
+						break
+					}
+				}
+			}
+			msg := "游玩时长快照写入异常"
+			if strings.TrimSpace(stage) != "" {
+				msg += "（" + stage + "）"
+			}
+			if err != nil {
+				msg += "：" + err.Error()
+			}
+			c.emitter.Emit("session:snapshotWarning", map[string]any{
+				"gameId":    gameID,
+				"sessionId": sessionID,
+				"message":   msg,
+			})
+		},
 		ISOLeaseProof:   mountMgr.LeaseProof,
 		RestoreISOLease: mountMgr.RestoreLease,
 		OnISORelease: func(leaseID string) {
 			if c.ISO != nil {
-				_ = c.ISO.Release(leaseID)
+				res := c.ISO.Release(leaseID)
+				c.emitISOReleasePendingIfNeeded(leaseID, res)
 			}
 		},
 		OnISOLeaseRetained: func(leaseID string) {

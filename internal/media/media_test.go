@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gal-launcher-v2/internal/domain"
 )
 
 func createSolidPNG(t *testing.T, path string, w, h int, c color.RGBA) {
@@ -110,7 +113,12 @@ func TestArchiverConcurrentArchiveBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewArchiver: %v", err)
 	}
-	payload := []byte("CONCURRENT_PNG_PAYLOAD_BYTES")
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	payload := buf.Bytes()
 	const workers = 32
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
@@ -207,12 +215,13 @@ func TestThumbnailCacheWidthsMtimeFallbackAndCleanup(t *testing.T) {
 		t.Fatalf("expected original for small image, got %+v (err=%v)", smallRes, err)
 	}
 
-	// 6. Corrupt/unsupported bytes fall back gracefully to original without crashing
+	// 6. Corrupt/unsupported bytes return ErrValidation instead of caching as valid original
 	corruptImg := filepath.Join(root, "weird.webp")
 	_ = os.WriteFile(corruptImg, []byte("not-a-valid-webp-payload"), 0o644)
-	weirdRes, err := tc.GetOrCreate(corruptImg, DefaultThumbWidth)
-	if err != nil || !weirdRes.IsOriginal || weirdRes.Path != corruptImg {
-		t.Fatalf("expected graceful original fallback on unsupported/corrupt image, got %+v (err=%v)", weirdRes, err)
+	if _, err := tc.GetOrCreate(corruptImg, DefaultThumbWidth); err == nil {
+		t.Fatalf("expected ErrValidation for corrupt image bytes")
+	} else if code, ok := domain.ErrorCodeOf(err); !ok || code != domain.ErrValidation {
+		t.Fatalf("expected ErrValidation for corrupt image, got %v", err)
 	}
 
 	// 7. Cache cleanup respects in-use paths and evicts oldest under limit
@@ -403,5 +412,167 @@ func TestThumbnailOriginalMemCacheAndConditional304FastPath(t *testing.T) {
 	handler.ServeHTTP(recStale, reqStale)
 	if recStale.Code != http.StatusOK || recStale.Header().Get("ETag") == etag {
 		t.Fatalf("expected 200 with new ETag after mtime change, got %d etag=%q", recStale.Code, recStale.Header().Get("ETag"))
+	}
+}
+
+func makeMinimalAVIF(brand string) []byte {
+	// ISO BMFF ftyp box (24 bytes): size=24, "ftyp", major="mif1", minor=0, compat=brand
+	buf := make([]byte, 24)
+	buf[3] = 24
+	copy(buf[4:8], "ftyp")
+	copy(buf[8:12], "mif1")
+	copy(buf[16:20], brand)
+	copy(buf[20:24], "mif1")
+	return buf
+}
+
+func makeMinimalICO() []byte {
+	// ICONDIR (6 bytes: reserved=0, type=1, count=1) + ICONDIRENTRY (16 bytes)
+	buf := make([]byte, 22)
+	buf[2] = 1
+	buf[4] = 1
+	buf[6] = 16
+	buf[7] = 16
+	return buf
+}
+
+func makeMinimalGIF(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	img := image.NewPaletted(image.Rect(0, 0, 4, 4), color.Palette{color.Black, color.White})
+	if err := gif.Encode(&buf, img, nil); err != nil {
+		t.Fatalf("encode gif: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestArchiverFormatsAndValidation(t *testing.T) {
+	root := t.TempDir()
+	archiver, err := NewArchiver(filepath.Join(root, "assets"))
+	if err != nil {
+		t.Fatalf("NewArchiver: %v", err)
+	}
+
+	// Valid AVIF (major brand avif, compat brand avis), ICO, GIF
+	avifPath := filepath.Join(root, "cover.avif")
+	avisPath := filepath.Join(root, "anim.avif")
+	icoPath := filepath.Join(root, "icon.ico")
+	gifPath := filepath.Join(root, "anim.gif")
+	_ = os.WriteFile(avifPath, makeMinimalAVIF("avif"), 0o644)
+	_ = os.WriteFile(avisPath, makeMinimalAVIF("avis"), 0o644)
+	_ = os.WriteFile(icoPath, makeMinimalICO(), 0o644)
+	_ = os.WriteFile(gifPath, makeMinimalGIF(t), 0o644)
+
+	for _, tc := range []struct {
+		path    string
+		wantExt string
+	}{
+		{avifPath, ".avif"},
+		{avisPath, ".avif"},
+		{icoPath, ".ico"},
+		{gifPath, ".gif"},
+	} {
+		res, err := archiver.ArchiveFile(tc.path)
+		if err != nil {
+			t.Fatalf("ArchiveFile(%s) failed: %v", tc.path, err)
+		}
+		if filepath.Ext(res.Path) != tc.wantExt {
+			t.Fatalf("ArchiveFile(%s) ext=%q want=%q", tc.path, filepath.Ext(res.Path), tc.wantExt)
+		}
+		resolved, ok := archiver.ResolveHash(res.SHA256, "")
+		if !ok || resolved != res.Path {
+			t.Fatalf("ResolveHash(%s) failed: ok=%v path=%q", res.SHA256, ok, resolved)
+		}
+	}
+
+	// Reject 0-byte, plain text, HTML disguised as .jpg, truncated PNG header, fake 6-byte ICO
+	badCases := map[string][]byte{
+		"empty.png":      {},
+		"text.txt":       []byte("hello world"),
+		"html.jpg":       []byte("<html><body>404</body></html>"),
+		"bad_png.png":    {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00},
+		"short_ico.ico":  {0x00, 0x00, 0x01, 0x00, 0x01, 0x00},
+		"other_ftyp.mp4": makeMinimalAVIF("isom"),
+	}
+	for name, body := range badCases {
+		p := filepath.Join(root, name)
+		_ = os.WriteFile(p, body, 0o644)
+		if _, err := archiver.ArchiveFile(p); err == nil {
+			t.Fatalf("expected ArchiveFile(%s) rejected, got nil", name)
+		} else if code, ok := domain.ErrorCodeOf(err); !ok || code != domain.ErrValidation {
+			t.Fatalf("expected ErrValidation for %s, got %v", name, err)
+		}
+		if _, err := archiver.ArchiveBytes(body, filepath.Ext(name)); err == nil {
+			t.Fatalf("expected ArchiveBytes(%s) rejected, got nil", name)
+		}
+	}
+}
+
+func TestMediaHandlerFallbackAndCorrupt422(t *testing.T) {
+	root := t.TempDir()
+	largePath := filepath.Join(root, "large.png")
+	createSolidPNG(t, largePath, 1920, 1080, color.RGBA{R: 100, G: 150, B: 200, A: 255})
+	origBytes, _ := os.ReadFile(largePath)
+
+	corruptPath := filepath.Join(root, "corrupt.jpg")
+	_ = os.WriteFile(corruptPath, []byte("not-a-jpeg"), 0o644)
+	emptyPath := filepath.Join(root, "empty.png")
+	_ = os.WriteFile(emptyPath, nil, 0o644)
+	avifPath := filepath.Join(root, "art.avif")
+	_ = os.WriteFile(avifPath, makeMinimalAVIF("avif"), 0o644)
+	icoPath := filepath.Join(root, "app.ico")
+	_ = os.WriteFile(icoPath, makeMinimalICO(), 0o644)
+
+	// Point cacheDir at a regular file to trigger a deterministic cross-platform cache write I/O failure.
+	badCacheDir := filepath.Join(root, "cache-is-a-file")
+	_ = os.WriteFile(badCacheDir, []byte("lock"), 0o644)
+	tc, err := NewThumbnailCache(badCacheDir, 10*1024*1024)
+	if err != nil {
+		t.Fatalf("NewThumbnailCache: %v", err)
+	}
+	handler := NewHandler(HandlerConfig{ThumbCache: tc, AllowedRoots: []string{root}})
+
+	// 1. Cache write I/O error falls back to valid original with diagnostic header (never 500)
+	req := httptest.NewRequest(http.MethodGet, "/media/thumb?path="+url.QueryEscape(largePath), nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 fallback on cache I/O error, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("X-Media-Fallback") != "original-io-error" {
+		t.Fatalf("expected X-Media-Fallback: original-io-error, got %q", rec.Header().Get("X-Media-Fallback"))
+	}
+	if !bytes.Equal(rec.Body.Bytes(), origBytes) {
+		t.Fatalf("expected original image bytes on fallback")
+	}
+
+	// 2. Corrupt and 0-byte images return HTTP 422 on /thumb, /hero, /raw (never 200)
+	for _, route := range []string{"/media/thumb", "/media/hero", "/media/raw"} {
+		for _, bad := range []string{corruptPath, emptyPath} {
+			r := httptest.NewRequest(http.MethodGet, route+"?path="+url.QueryEscape(bad), nil)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("%s %s expected 422, got %d", route, filepath.Base(bad), w.Code)
+			}
+		}
+	}
+
+	// 3. Valid AVIF and ICO serve cleanly with accurate MIME types
+	for _, tcFmt := range []struct {
+		path string
+		ct   string
+	}{
+		{avifPath, "image/avif"},
+		{icoPath, "image/x-icon"},
+	} {
+		for _, route := range []string{"/media/thumb", "/media/raw"} {
+			r := httptest.NewRequest(http.MethodGet, route+"?path="+url.QueryEscape(tcFmt.path), nil)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != http.StatusOK || w.Header().Get("Content-Type") != tcFmt.ct {
+				t.Fatalf("%s %s expected 200 %s, got %d %q", route, filepath.Base(tcFmt.path), tcFmt.ct, w.Code, w.Header().Get("Content-Type"))
+			}
+		}
 	}
 }

@@ -14,14 +14,17 @@ import { useUiStore } from "../../stores/uiStore";
 export function MetadataCandidateModal() {
   const gameId = useUiStore((s) => s.metadataPickerGameId);
   const reviewMode = useUiStore((s) => s.isMetadataReviewMode);
+  const metadataPickerNotice = useUiStore((s) => s.metadataPickerNotice);
   const closeMetadataPicker = useUiStore((s) => s.closeMetadataPicker);
   const openEditor = useUiStore((s) => s.openEditor);
+  const setIsThemeOpen = useUiStore((s) => s.setIsThemeOpen);
   const pushErrorNotice = useUiStore((s) => s.pushErrorNotice);
   const showToast = useUiStore((s) => s.showToast);
 
   const game = useLibraryStore((s) => (gameId ? s.gamesById[gameId] ?? null : null));
   const applyAuthoritativeGame = useLibraryStore((s) => s.applyAuthoritativeGame);
   const diagnostics = useTaskStore((s) => (gameId ? s.searchDiagnostics.metadata[gameId] ?? null : null));
+  const setMetadataQueueSnapshot = useTaskStore((s) => s.setMetadataQueueSnapshot);
   const setSearchDiagnostics = useTaskStore((s) => s.setSearchDiagnostics);
   const clearSearchDiagnostics = useTaskStore((s) => s.clearSearchDiagnostics);
 
@@ -159,15 +162,10 @@ export function MetadataCandidateModal() {
       applyAuthoritativeGame(updated);
       appliedOk = true;
       if (reviewMode) {
-        await getLauncherApi().metadata.resolveMetadataReview(game.id, {
-          kind: "apply",
-          metadata: {
-            title: candidate.title,
-            originalTitle: candidate.originalTitle,
-            developer: candidate.developer,
-            releaseDate: candidate.releaseDate
-          }
-        });
+        void getLauncherApi()
+          .metadata.getMetadataQueue()
+          .then((snap) => setMetadataQueueSnapshot(snap.summary, snap.tasks))
+          .catch(() => {});
       }
       handleClose();
       showToast(`已应用资料：${candidate.title}`);
@@ -180,20 +178,6 @@ export function MetadataCandidateModal() {
         message: normalized.message,
         scope: "metadata"
       });
-      const retryResolveOnly = async () => {
-        if (!game) return;
-        await getLauncherApi().metadata.resolveMetadataReview(game.id, {
-          kind: "apply",
-          metadata: {
-            title: candidate.title,
-            originalTitle: candidate.originalTitle,
-            developer: candidate.developer,
-            releaseDate: candidate.releaseDate
-          }
-        });
-        handleClose();
-        showToast(`已应用资料：${candidate.title}`);
-      };
       pushErrorNotice({
         severity: "modal",
         code: normalized.code,
@@ -202,13 +186,31 @@ export function MetadataCandidateModal() {
         diagnosticContext: "metadata.apply",
         title: appliedOk ? "更新待确认队列状态失败" : "应用资料候选失败",
         guidance: appliedOk
-          ? `作品资料已应用，但未能同步标记待确认队列。${diagnosis.summary}`
+          ? `作品资料已应用，但未能同步刷新待确认队列。${diagnosis.summary}`
           : `原有游戏资料未被覆盖。${diagnosis.summary}`,
         details: normalized.message,
         actions: appliedOk
-          ? [{ label: "重试同步队列状态", variant: "primary", run: () => retryResolveOnly() }]
+          ? [
+              {
+                label: "刷新队列状态",
+                variant: "primary",
+                run: () =>
+                  void getLauncherApi()
+                    .metadata.getMetadataQueue()
+                    .then((snap) => setMetadataQueueSnapshot(snap.summary, snap.tasks))
+                    .catch(() => {})
+              }
+            ]
           : [
               { label: "重试应用", variant: "primary", run: () => handleApply(candidate) },
+              {
+                label: "检查资料源与代理设置",
+                variant: "secondary",
+                run: () => {
+                  handleClose();
+                  setIsThemeOpen(true, "data");
+                }
+              },
               {
                 label: "手动编辑资料",
                 variant: "secondary",
@@ -228,7 +230,14 @@ export function MetadataCandidateModal() {
     if (!game) return;
     setDismissing(true);
     try {
-      await getLauncherApi().metadata.resolveMetadataReview(game.id, { kind: "unmatched" });
+      const resp = await getLauncherApi().metadata.resolveMetadataReview(game.id, { kind: "dismiss" });
+      if (resp?.game) {
+        applyAuthoritativeGame(resp.game);
+      }
+      await getLauncherApi()
+        .metadata.getMetadataQueue()
+        .then((snap) => setMetadataQueueSnapshot(snap.summary, snap.tasks))
+        .catch(() => {});
       handleClose();
       showToast("已保留本地资料");
     } catch (err) {
@@ -273,7 +282,17 @@ export function MetadataCandidateModal() {
           </button>
         </div>
 
-        {reviewMode && (
+        {metadataPickerNotice && (
+          <div
+            className="metadata-review-explanation"
+            role={metadataPickerNotice.reason === "failed" ? "alert" : "status"}
+            style={metadataPickerNotice.reason === "failed" ? { color: "var(--modal-danger-text, #f87171)" } : undefined}
+          >
+            {metadataPickerNotice.message}
+          </div>
+        )}
+
+        {reviewMode && !metadataPickerNotice && (
           <p className="metadata-review-explanation">
             候选分数接近，系统没有自动覆盖《{game.title}》的本地资料。请选择正确作品，或保留本地资料。
           </p>
@@ -377,6 +396,18 @@ export function MetadataCandidateModal() {
                 </p>
               )}
               <div className="search-recovery-actions">
+                {(allSourcesDisabled || allSourcesFailed) && (
+                  <button
+                    type="button"
+                    className="soft-button"
+                    onClick={() => {
+                      handleClose();
+                      setIsThemeOpen(true, "data");
+                    }}
+                  >
+                    检查资料源与代理设置
+                  </button>
+                )}
                 {allSourcesFailed && (
                   <button
                     type="button"

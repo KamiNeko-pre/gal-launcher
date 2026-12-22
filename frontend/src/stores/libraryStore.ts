@@ -10,7 +10,9 @@ import type {
   InstallStatusUpdate,
   LibraryBlockedState,
   RecentlyRemovedEntry,
-  RecoveredSession
+  RecoveredSession,
+  RestoreGamesResult,
+  SoftDeleteResult
 } from "../domain/types";
 import { indexGames, normalizeLoadedLibrary, replaceGameInList, rollbackFailedPatch, stripPatchMeta } from "./libraryHelpers";
 
@@ -49,8 +51,8 @@ export interface LibraryStoreState {
   deleteBookshelf: (id: string, api?: LauncherAPI) => Promise<void>;
   assignBookshelves: (gameIds: string[], bookshelfIds: string[], api?: LauncherAPI) => Promise<void>;
   removeGamesFromBookshelf: (gameIds: string[], bookshelfId: string, api?: LauncherAPI) => Promise<void>;
-  softDeleteGames: (ids: string[], reason?: string, api?: LauncherAPI) => Promise<void>;
-  restoreGames: (ids?: string[], api?: LauncherAPI) => Promise<Game[]>;
+  softDeleteGames: (ids: string[], reason?: string, api?: LauncherAPI) => Promise<SoftDeleteResult>;
+  restoreGames: (ids?: string[], api?: LauncherAPI) => Promise<RestoreGamesResult>;
   reset: () => void;
 }
 
@@ -209,6 +211,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       const games = s.games.filter((g) => !removedIds.has(g.id));
       return { games, gamesById: indexGames(games), recentlyRemoved: result.recentlyRemoved };
     });
+    return result;
   },
 
   async restoreGames(ids, api = getLauncherApi()) {
@@ -218,7 +221,7 @@ export const useLibraryStore = create<LibraryStoreState>((set, get) => ({
       for (const restored of result.restored) games = replaceGameInList(games, restored);
       return { games, gamesById: indexGames(games), recentlyRemoved: result.recentlyRemoved };
     });
-    return result.restored;
+    return result;
   },
 
   reset() {

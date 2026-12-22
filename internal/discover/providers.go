@@ -289,9 +289,6 @@ func (s *Service) fetchYmGal(ctx context.Context, req FeedRequest) ([]Item, bool
 	for b := 0; b < batches; b++ {
 		resp, err := fetchPage(startPage + b)
 		if err != nil {
-			if b > 0 && len(entries) > 0 {
-				break
-			}
 			return nil, false, err
 		}
 		for _, r := range resp.Data.Result {
@@ -506,7 +503,11 @@ func (s *Service) fetchBangumi(ctx context.Context, req FeedRequest) ([]Item, bo
 		return nil, false, err
 	}
 	if req.Query != "" && len(resp.Data) == 0 {
-		if fbResp, fbErr := runSearch(false); fbErr == nil && len(fbResp.Data) > 0 {
+		fbResp, fbErr := runSearch(false)
+		if fbErr != nil {
+			return nil, false, fbErr
+		}
+		if len(fbResp.Data) > 0 {
 			resp = fbResp
 		}
 	}

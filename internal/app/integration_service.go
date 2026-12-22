@@ -19,15 +19,21 @@ type IntegrationService struct {
 // reflecting both managed installations and persisted custom executable paths.
 func (s *IntegrationService) GetEnhancementTools() ([]domain.EnhancementToolStatus, error) {
 	var customLE, customMagpie, customLuna string
-	if repo, bErr := s.c.requireRepo(); bErr == nil {
-		if prefs, err := repo.GetMachinePreferences(s.c.Context()); err == nil {
-			customLE = strings.TrimSpace(prefs.Integration.LocaleEmulatorPath)
-			customMagpie = strings.TrimSpace(prefs.Integration.MagpiePath)
-		}
-		if trSettings, err := s.GetTranslatorToolSettings(); err == nil {
-			customLuna = normalizeLunaToolPath(strings.TrimSpace(trSettings.LunaPath))
-		}
+	repo, bErr := s.c.requireRepo()
+	if bErr != nil {
+		return nil, bErr
 	}
+	prefs, err := repo.GetMachinePreferences(s.c.Context())
+	if err != nil {
+		return nil, err
+	}
+	customLE = strings.TrimSpace(prefs.Integration.LocaleEmulatorPath)
+	customMagpie = strings.TrimSpace(prefs.Integration.MagpiePath)
+	trSettings, err := s.GetTranslatorToolSettings()
+	if err != nil {
+		return nil, err
+	}
+	customLuna = normalizeLunaToolPath(strings.TrimSpace(trSettings.LunaPath))
 
 	toolOrder := []domain.EnhancementToolID{
 		domain.ToolLocaleEmulator,

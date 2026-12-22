@@ -131,18 +131,52 @@ export function SteamImportModal() {
     setImporting(true);
     try {
       const res = await getLauncherApi().import.importSteamGames(items);
-      for (const g of res.created || []) applyAuthoritativeGame(g);
-      for (const g of res.updated || []) applyAuthoritativeGame(g);
+      const created = res.created || [];
+      const updated = res.updated || [];
+      for (const g of created) applyAuthoritativeGame(g);
+      for (const g of updated) applyAuthoritativeGame(g);
+      if (created.length > 0) {
+        void getLauncherApi()
+          .metadata.enqueueMetadata(created.map((g) => g.id))
+          .catch((err) => {
+            pushErrorNotice({
+              severity: "modal",
+              title: "Steam 游戏已导入，但自动资料匹配入队失败",
+              guidance: "新导入的作品已保存到书库，可点击重试或稍后在详情页手动搜索资料。",
+              details: normalizeApiError(err).message,
+              actions: [
+                {
+                  label: "重试资料匹配",
+                  variant: "primary",
+                  run: async () => {
+                    await getLauncherApi().metadata.enqueueMetadata(created.map((g) => g.id));
+                  }
+                }
+              ]
+            });
+          });
+      }
+      if (created.length === 0 && updated.length === 0 && res.skipped > 0) {
+        const msg = `所选 ${res.skipped} 部 Steam 游戏均被跳过（可能已在库中、路径无效或无可同步更新）。`;
+        setError(msg);
+        pushErrorNotice({
+          severity: "modal",
+          title: "未导入任何 Steam 游戏",
+          guidance: msg
+        });
+        return;
+      }
       setIsOpen(false);
       const skippedPart = res.skipped > 0 ? `，跳过 ${res.skipped} 部` : "";
-      showToast(`Steam 导入完成：新增 ${(res.created || []).length} 部，合并同步时长 ${(res.updated || []).length} 部${skippedPart}`);
+      showToast(`Steam 导入完成：新增 ${created.length} 部，合并同步时长 ${updated.length} 部${skippedPart}`);
     } catch (err) {
       const msg = normalizeApiError(err, "导入 Steam 游戏失败").message;
+      setError(msg);
       const diagnosis = classifyFault({ error: err, message: msg, scope: "steam" });
       pushErrorNotice({
         severity: "modal",
         title: "导入 Steam 游戏失败",
-        guidance: `已选列表仍保留。${diagnosis.summary}`,
+        guidance: `已选列表与此前已成功提交的项仍保留。${diagnosis.summary}`,
         steps: diagnosis.steps,
         details: msg,
         actions: [{ label: "重试导入", variant: "primary", run: () => handleImport() }]

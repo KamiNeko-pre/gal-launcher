@@ -36,6 +36,8 @@ export interface LauncherEventMap {
   "session:scalingFailed": MagpieSessionStatus;
   "session:steamUnobserved": { gameId: string; suggestedWorkingDirectory?: string; message?: string };
   "session:recovered": RecoveredSession[];
+  "session:recoveryFailed": { message: string; journalDamaged?: boolean };
+  "session:snapshotWarning": { gameId: string; sessionId: string; message: string };
   "session:saveFailed": { gameId: string; sessionId: string; durationSeconds: number; error: string };
   "library:installStatusBatch": InstallStatusUpdate[];
   "metadata:progress": MetadataQueueProgress;

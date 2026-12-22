@@ -116,8 +116,15 @@ func (y *YmGalClient) accessToken(ctx context.Context) (string, netclient.Outcom
 	out := y.Client.RequestJSON(ctx, http.MethodGet, tokURL, nil, domain.NetRequestOptions{
 		TimeoutMs: 7000,
 	}, &resp)
-	if !out.OK() || strings.TrimSpace(resp.AccessToken) == "" {
+	if !out.OK() {
 		return "", out
+	}
+	if strings.TrimSpace(resp.AccessToken) == "" {
+		return "", netclient.Outcome{
+			Status:     domain.NetStatusParseError,
+			HTTPStatus: out.HTTPStatus,
+			Err:        fmt.Errorf("ymgal oauth returned empty access_token"),
+		}
 	}
 	ttl := resp.ExpiresIn
 	if ttl <= 120 {
@@ -159,8 +166,9 @@ func (y *YmGalClient) Search(ctx context.Context, keyword string) ([]YmGalSearch
 		url.QueryEscape(q),
 	)
 	var resp struct {
-		Success bool `json:"success"`
-		Code    int  `json:"code"`
+		Success bool   `json:"success"`
+		Code    int    `json:"code"`
+		Msg     string `json:"msg"`
 		Data    struct {
 			Result []YmGalSearchItem `json:"result"`
 		} `json:"data"`
@@ -171,6 +179,17 @@ func (y *YmGalClient) Search(ctx context.Context, keyword string) ([]YmGalSearch
 	}, &resp)
 	if !out.OK() {
 		return nil, out
+	}
+	if !resp.Success || resp.Code != 0 {
+		msg := strings.TrimSpace(resp.Msg)
+		if msg == "" {
+			msg = fmt.Sprintf("ymgal search failed (success=%v, code=%d)", resp.Success, resp.Code)
+		}
+		return nil, netclient.Outcome{
+			Status:     domain.NetStatusNetworkErr,
+			HTTPStatus: out.HTTPStatus,
+			Err:        fmt.Errorf("%s", msg),
+		}
 	}
 	return resp.Data.Result, out
 }
@@ -191,7 +210,9 @@ func (y *YmGalClient) GetByID(ctx context.Context, rawID string) (*YmGalGameDeta
 	}
 	reqURL := fmt.Sprintf("%s/open/archive?gid=%d", y.baseURL(), gid)
 	var resp struct {
-		Success bool `json:"success"`
+		Success bool   `json:"success"`
+		Code    int    `json:"code"`
+		Msg     string `json:"msg"`
 		Data    struct {
 			Game *YmGalGameDetail `json:"game"`
 		} `json:"data"`
@@ -200,8 +221,26 @@ func (y *YmGalClient) GetByID(ctx context.Context, rawID string) (*YmGalGameDeta
 		TimeoutMs: 8000,
 		Headers:   y.authHeaders(tok),
 	}, &resp)
-	if !out.OK() || resp.Data.Game == nil {
+	if !out.OK() {
 		return nil, out
+	}
+	if !resp.Success || resp.Code != 0 {
+		msg := strings.TrimSpace(resp.Msg)
+		if msg == "" {
+			msg = fmt.Sprintf("ymgal archive fetch failed (success=%v, code=%d)", resp.Success, resp.Code)
+		}
+		return nil, netclient.Outcome{
+			Status:     domain.NetStatusNetworkErr,
+			HTTPStatus: out.HTTPStatus,
+			Err:        fmt.Errorf("%s", msg),
+		}
+	}
+	if resp.Data.Game == nil {
+		return nil, netclient.Outcome{
+			Status:     domain.NetStatusNoMatch,
+			HTTPStatus: out.HTTPStatus,
+			Err:        fmt.Errorf("ymgal archive returned empty game data"),
+		}
 	}
 	detail := resp.Data.Game
 	if detail.GID == 0 {
@@ -383,7 +422,13 @@ func ToYmGalPatch(
 			st := domain.TranslationAlreadyZh
 			patch.TranslationStatus = &st
 			patch.TranslationUpdatedAt = &updatedAt
+		} else if isDifferentMetadataWork(game, src, srcID) {
+			empty := ""
+			patch.DescriptionZh = &empty
 		}
+	} else if isDifferentMetadataWork(game, src, srcID) && game.DescriptionZh != "" {
+		empty := ""
+		patch.DescriptionZh = &empty
 	}
 	if domain.CanProviderServe(settings, "ymgal", domain.CapabilityImage) {
 		if img := strings.TrimSpace(detail.MainImg); img != "" {

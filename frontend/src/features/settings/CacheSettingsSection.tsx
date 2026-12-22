@@ -53,7 +53,34 @@ export function CacheSettingsSection() {
     setBusy(true);
     setLimitBytes(nextLimit);
     try {
-      setStats(await getLauncherApi().cover.setCacheLimit(nextLimit));
+      const nextStats = await getLauncherApi().cover.setCacheLimit(nextLimit);
+      setStats(nextStats);
+      const maybeCleanup = nextStats as CacheStats & {
+        skipped?: string[];
+        skipReasons?: Array<{ path: string; reason: string; details?: string }>;
+      };
+      const skipped = maybeCleanup.skipped ?? [];
+      const skipReasons = maybeCleanup.skipReasons ?? [];
+      const overTarget = nextStats.totalBytes > nextLimit;
+      if (skipped.length > 0 || skipReasons.length > 0 || overTarget) {
+        const reasonLines = skipReasons.slice(0, 6).map(
+          (item) => `${item.path}：${item.reason}${item.details ? `（${item.details}）` : ""}`
+        );
+        if (reasonLines.length === 0 && skipped.length > 0) {
+          reasonLines.push(...skipped.slice(0, 6));
+        }
+        pushErrorNotice({
+          severity: "modal",
+          title: `缓存上限已设为 ${formatBytes(nextLimit)}，但清理未完全达标`,
+          guidance: overTarget
+            ? `当前临时缓存仍为 ${formatBytes(nextStats.totalBytes)}，部分文件可能正在使用或无权删除。`
+            : `共有 ${skipped.length || skipReasons.length} 个文件被跳过未能删除。`,
+          details: reasonLines.length > 0 ? reasonLines.join("\n") : undefined,
+          actions: [{ label: "重试清理", variant: "primary", run: () => handleClean() }]
+        });
+      } else {
+        showToast(`缓存上限已更新为 ${formatBytes(nextLimit)}`);
+      }
     } catch (err) {
       setLimitBytes(prevLimit);
       pushErrorNotice({
@@ -73,7 +100,28 @@ export function CacheSettingsSection() {
     try {
       const res = await getLauncherApi().cover.cleanCache(limitBytes);
       await loadStats();
-      showToast(`已清理 ${res.deleted.length} 个缓存文件`);
+      const skipped = res.skipped ?? [];
+      const skipReasons = res.skipReasons ?? [];
+      const overTarget = res.limitBytes > 0 && res.afterBytes > res.limitBytes;
+      if (skipped.length > 0 || skipReasons.length > 0 || overTarget) {
+        const reasonLines = skipReasons.slice(0, 6).map(
+          (item) => `${item.path}：${item.reason}${item.details ? `（${item.details}）` : ""}`
+        );
+        if (reasonLines.length === 0 && skipped.length > 0) {
+          reasonLines.push(...skipped.slice(0, 6));
+        }
+        pushErrorNotice({
+          severity: "modal",
+          title: `缓存清理部分跳过（已删 ${res.deleted.length} 个，跳过 ${skipped.length || skipReasons.length} 个）`,
+          guidance: overTarget
+            ? `清理后仍为 ${formatBytes(res.afterBytes)}（目标上限 ${formatBytes(res.limitBytes)}），部分文件可能被占用或受保护。`
+            : "部分缓存文件未能删除，已保留原状。",
+          details: reasonLines.length > 0 ? reasonLines.join("\n") : undefined,
+          actions: [{ label: "重试清理", variant: "primary", run: () => handleClean() }]
+        });
+      } else {
+        showToast(`已清理 ${res.deleted.length} 个缓存文件`);
+      }
     } catch (err) {
       pushErrorNotice({
         title: "清理缓存失败",
@@ -115,13 +163,22 @@ export function CacheSettingsSection() {
       if (res.archived === 0 && res.failed === 0) {
         showToast("当前所有封面和主图均已保存在本地");
       } else if (res.failed > 0) {
+        const failureLines = (res.failures ?? []).slice(0, 8).map((item) => {
+          const title = item.gameTitle ? `《${item.gameTitle}》` : item.gameId || "未知作品";
+          const fieldLabel =
+            item.field === "background" ? "横版主图" : item.field === "cover" ? "竖版封面" : "图片";
+          return `${title}（${fieldLabel}）：${item.reason || "下载或写入失败"}${item.url ? ` [${item.url}]` : ""}`;
+        });
+        if ((res.failures?.length ?? 0) > 8) {
+          failureLines.push(`…另有 ${res.failures!.length - 8} 项失败`);
+        }
         pushErrorNotice({
           id: "archive-remote-partial",
-          severity: "banner",
-          title: `外链封面归档部分失败（成功 ${res.archived} 张，失败 ${res.failed} 张）`,
+          severity: "modal",
+          title: `外链封面归档存在失败（成功 ${res.archived} 张，失败 ${res.failed} 张）`,
           guidance: "失败的图片保留原外链未被覆盖；可检查网络或代理后重试。",
-          actionLabel: "重试失败图片",
-          onRecover: () => handleArchiveRemoteCovers()
+          details: failureLines.length > 0 ? failureLines.join("\n") : undefined,
+          actions: [{ label: "重试归档", variant: "primary", run: () => handleArchiveRemoteCovers() }]
         });
       } else {
         showToast(`已归档 ${res.archived} 张外链图片到本地（更新 ${res.updatedGames} 部游戏）`);

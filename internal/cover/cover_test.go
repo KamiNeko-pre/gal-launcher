@@ -136,9 +136,12 @@ func TestVersionedCacheAndCleanupPolicy(t *testing.T) {
 	}
 	fileA := filepath.Join(imgDir, "a.png")
 	fileB := filepath.Join(imgDir, "b.png")
+	corrupt := filepath.Join(imgDir, "corrupt.png")
 	missing := filepath.Join(imgDir, "missing.png")
-	_ = os.WriteFile(fileA, make([]byte, 500), 0o644)
-	_ = os.WriteFile(fileB, make([]byte, 500), 0o644)
+	pngData := makePNGBytes(64, 64)
+	_ = os.WriteFile(fileA, pngData, 0o644)
+	_ = os.WriteFile(fileB, pngData, 0o644)
+	_ = os.WriteFile(corrupt, make([]byte, 500), 0o644)
 
 	// Set fileA older than fileB so eviction targets fileA first unless in-use.
 	oldTime := now.Add(-2 * time.Hour)
@@ -151,10 +154,11 @@ func TestVersionedCacheAndCleanupPolicy(t *testing.T) {
 			{ID: "1", Path: fileA},
 			{ID: "2", Path: missing},
 			{ID: "3", Path: fileB},
+			{ID: "4", Path: corrupt},
 		},
 	}, now, nil)
 	if len(valid) != 2 {
-		t.Fatalf("expected 2 existing candidates, got %+v", valid)
+		t.Fatalf("expected 2 valid existing candidates (corrupt excluded), got %+v", valid)
 	}
 
 	stale := FilterCachedCandidates(&CachedPayload{
@@ -175,12 +179,13 @@ func TestVersionedCacheAndCleanupPolicy(t *testing.T) {
 		t.Fatalf("expected incompatible cache version rejected, got %+v", wrongVer)
 	}
 
-	// CleanToLimit skips in-use fileA and deletes fileB.
+	// CleanToLimit skips in-use fileA and deletes fileB (and corrupt).
 	store := &CacheStore{
 		Root:    root,
 		IsInUse: func(p string) bool { return p == fileA },
 	}
-	res, err := store.CleanToLimit(600)
+	_ = os.Remove(corrupt)
+	res, err := store.CleanToLimit(int64(len(pngData)) + 10)
 	if err != nil {
 		t.Fatalf("CleanToLimit failed: %v", err)
 	}

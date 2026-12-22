@@ -157,8 +157,13 @@ func TestBookshelvesCollectionPrefsAndTrashLifecycle(t *testing.T) {
 		}
 	}
 
-	if _, err := repo.SetGameBookshelves(ctx, "g1", []string{shelf.ID, "missing-shelf"}); err != nil {
-		t.Fatalf("SetGameBookshelves: %v", err)
+	if _, err := repo.SetGameBookshelves(ctx, "g1", []string{shelf.ID, "missing-shelf"}); err == nil {
+		t.Fatalf("expected ErrNotFound for missing-shelf")
+	} else if code, ok := domain.ErrorCodeOf(err); !ok || code != domain.ErrNotFound {
+		t.Fatalf("expected ErrNotFound for missing-shelf, got %v", err)
+	}
+	if _, err := repo.SetGameBookshelves(ctx, "g1", []string{shelf.ID}); err != nil {
+		t.Fatalf("SetGameBookshelves valid shelf: %v", err)
 	}
 	pref, err := repo.SetCollectionPreference(ctx, "shelf", shelf.ID, domain.CollectionPreference{
 		Sort:         domain.SortManual,

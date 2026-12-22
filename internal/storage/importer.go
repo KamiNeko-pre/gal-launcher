@@ -90,6 +90,9 @@ func (r *Repository) ImportLegacyUserData(ctx context.Context, legacyUserDataDir
 	if storagePresent {
 		report.FilesRead = append(report.FilesRead, storagePath)
 	}
+	if len(report.FilesRead) == 0 {
+		return report, domain.NewError(domain.ErrValidation, "所选目录或文件不包含有效的旧版书库结构（未找到 library/games.json 等旧版数据文件）")
+	}
 
 	expectedTotalPlay := int64(0)
 	expectedShelvesByGame := make(map[string][]string, len(doc.Games))

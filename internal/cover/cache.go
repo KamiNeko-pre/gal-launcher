@@ -71,7 +71,11 @@ func FilterCachedCandidates(
 
 func defaultFileExists(p string) bool {
 	info, err := os.Stat(p)
-	return err == nil && !info.IsDir() && info.Size() > 0
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return false
+	}
+	w, h, err := FileImageDimensions(p)
+	return err == nil && w > 0 && h > 0
 }
 
 // CacheStore manages versioned cover candidate JSON metadata, downloaded

@@ -218,10 +218,19 @@ export interface ApplyMetadataPatchRequest {
   patch: Partial<PickedLaunchFile>;
 }
 
+export interface ArchiveRemoteCoverFailure {
+  gameId?: string;
+  gameTitle?: string;
+  field?: "cover" | "background";
+  url: string;
+  reason: string;
+}
+
 export interface ArchiveRemoteCoversResult {
   archived: number;
   failed: number;
   updatedGames: number;
+  failures?: ArchiveRemoteCoverFailure[];
 }
 
 export interface CoverCandidate {

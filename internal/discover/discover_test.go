@@ -409,3 +409,79 @@ func TestFetchFeedYmGalModeChineseDoesNotInjectFakeKeyword(t *testing.T) {
 		t.Fatalf("expected query='樱' & haveChinese=true & filtered result, got q=%q hc=%q items=%+v", seenQueries[1], seenHaveChinese[1], res2.Items)
 	}
 }
+
+func TestFetchFeedPropagatesYmGalBatch2AndBangumiFallbackErrors(t *testing.T) {
+	// 1. YmGal chinese browse: page 1 returns a valid item + hasNext=true, page 2 fails HTTP 500 -> MUST return error!
+	ymSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-err", "expires_in": 3600})
+		case "/open/archive/search-game":
+			if r.URL.Query().Get("pageNum") == "2" {
+				http.Error(w, "upstream boom", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"data": map[string]any{
+					"hasNext": true,
+					"result": func() []map[string]any {
+						rows := make([]map[string]any, 0, defaultPageSize)
+						for i := 0; i < defaultPageSize; i++ {
+							rows = append(rows, map[string]any{
+								"id":          1000 + i,
+								"name":        "Title",
+								"chineseName": "中文标题",
+								"haveChinese": true,
+							})
+						}
+						return rows
+					}(),
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ymSrv.Close()
+
+	// 2. Bangumi query search: primary meta_tags search returns 0 items, fallback returns HTTP 500 -> MUST return error!
+	var bgmCalls atomic.Int32
+	bgmFailFallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if bgmCalls.Add(1) == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "data": []any{}})
+			return
+		}
+		http.Error(w, "bangumi fallback boom", http.StatusInternalServerError)
+	}))
+	defer bgmFailFallbackSrv.Close()
+
+	// 3. Counterexample: Bangumi primary 0 items + fallback cleanly returns 0 items -> NO error!
+	bgmEmptySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "data": []any{}})
+	}))
+	defer bgmEmptySrv.Close()
+
+	cli := testNetClient()
+	svc := &Service{
+		Net:     cli,
+		YmGal:   &metadata.YmGalClient{Client: cli, BaseURL: ymSrv.URL},
+		Bangumi: &metadata.BangumiClient{Client: cli, APIBaseURL: bgmFailFallbackSrv.URL},
+	}
+
+	if _, err := svc.FetchFeed(context.Background(), FeedRequest{Source: "ymgal", Mode: "chinese", Page: 1}, nil); err == nil {
+		t.Fatal("expected YmGal batch 2 HTTP error to propagate instead of truncating")
+	}
+	if _, err := svc.FetchFeed(context.Background(), FeedRequest{Source: "bangumi", Mode: "top", Query: "不存在的作品"}, nil); err == nil {
+		t.Fatal("expected Bangumi fallback HTTP error to propagate instead of returning empty list")
+	}
+
+	svcEmpty := &Service{
+		Net:     cli,
+		Bangumi: &metadata.BangumiClient{Client: cli, APIBaseURL: bgmEmptySrv.URL},
+	}
+	emptyRes, err := svcEmpty.FetchFeed(context.Background(), FeedRequest{Source: "bangumi", Mode: "top", Query: "不存在的作品"}, nil)
+	if err != nil || len(emptyRes.Items) != 0 {
+		t.Fatalf("expected clean empty Bangumi result with nil error, got items=%d err=%v", len(emptyRes.Items), err)
+	}
+}

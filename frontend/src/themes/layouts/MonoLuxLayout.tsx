@@ -4,6 +4,7 @@ import { isGameNsfw } from "../../domain/nsfw";
 import { formatPlayTime } from "../../domain/playTime";
 import { useUiStore } from "../../stores/uiStore";
 import type { ThemeViewProps } from "../contract";
+import { HeroImageFallback, useGameHeroImage } from "../GameMediaFallback";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
@@ -59,7 +60,8 @@ export function MonoLuxLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
-  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
+  const hero = useGameHeroImage(selected, selectedImage);
+  const heroFrame = useNaturalAspectRatio(hero.resolvedSrc, selected);
 
   const list = viewMode === "collection" ? collectionGames : filteredGames;
   const idx = selected ? list.findIndex((g) => g.id === selected.id) : -1;
@@ -229,14 +231,14 @@ export function MonoLuxLayout({ view }: { view: ThemeViewProps }) {
 
             <figure className="frame focus">
               <div
-                className={selectedImage ? "art has-image" : "art is-empty"}
-                style={selectedImage ? heroFrame.ratioStyle : undefined}
+                className={hero.resolvedSrc ? "art has-image" : "art is-empty"}
+                style={hero.resolvedSrc ? heroFrame.ratioStyle : undefined}
               >
-                {selectedImage ? (
+                {hero.resolvedSrc ? (
                   <img
                     ref={heroFrame.imgRef}
                     className="art-img"
-                    src={selectedImage}
+                    src={hero.resolvedSrc}
                     style={heroFrame.imgStyle}
                     alt=""
                     loading="eager"
@@ -244,7 +246,10 @@ export function MonoLuxLayout({ view }: { view: ThemeViewProps }) {
                     draggable={false}
                     decoding="async"
                     onLoad={heroFrame.onLoad}
+                    onError={hero.onError}
                   />
+                ) : hero.allFailed ? (
+                  <HeroImageFallback gameId={selected.id} />
                 ) : (
                   <div className="art-empty">N&deg; {String(no).padStart(3, "0")}</div>
                 )}

@@ -304,7 +304,19 @@ func (o *Orchestrator) FindCandidatesWithDiagnostics(
 		}
 		destPath := o.Cache.CandidateImagePath(game, rawURL, source)
 		info, err := os.Stat(destPath)
-		if err != nil || info.Size() == 0 {
+		var w, h int
+		needFetch := err != nil || info.IsDir() || info.Size() == 0
+		if !needFetch {
+			var dimErr error
+			w, h, dimErr = FileImageDimensions(destPath)
+			if dimErr != nil || w <= 0 || h <= 0 {
+				needFetch = true
+			}
+		}
+		if needFetch {
+			if err == nil && !info.IsDir() {
+				_ = os.Remove(destPath)
+			}
 			data, _, out := o.Client.FetchBytes(dlCtx, http.MethodGet, rawURL, nil, domain.NetRequestOptions{TimeoutMs: candidateDownloadTimeoutMs})
 			if (!out.OK() || len(data) == 0) && out.HTTPStatus != http.StatusNotFound && dlCtx.Err() == nil {
 				for _, mirrorURL := range steamCDNMirrorFallbackURLs(rawURL) {
@@ -325,21 +337,44 @@ func (o *Orchestrator) FindCandidatesWithDiagnostics(
 			if out.HTTPStatus == http.StatusNotFound {
 				rec.NoMatch = true
 			}
-			record(rec)
-			if !out.OK() || len(data) == 0 {
+			if !out.OK() {
+				record(rec)
 				return nil
 			}
-			if _, _, dimErr := DecodeImageDimensions(data); dimErr != nil {
+			if len(data) == 0 {
+				rec.OK = false
+				rec.NoMatch = false
+				rec.Status = domain.NetStatusParseError
+				rec.ErrorKind = "parse"
+				rec.Err = errors.New("empty image body")
+				record(rec)
+				return nil
+			}
+			dw, dh, dimErr := DecodeImageDimensions(data)
+			if dimErr != nil || dw <= 0 || dh <= 0 {
+				rec.OK = false
+				rec.NoMatch = false
+				rec.Status = domain.NetStatusParseError
+				rec.ErrorKind = "parse"
+				if dimErr == nil {
+					dimErr = errors.New("invalid image dimensions")
+				}
+				rec.Err = dimErr
+				record(rec)
 				return nil
 			}
 			if saveErr := o.Cache.SaveImageFile(destPath, data); saveErr != nil {
+				rec.OK = false
+				rec.NoMatch = false
+				rec.Status = domain.NetStatusNetworkErr
+				rec.ErrorKind = "io"
+				rec.Err = saveErr
+				record(rec)
 				return nil
 			}
-		}
-
-		w, h, err := FileImageDimensions(destPath)
-		if err != nil {
-			return nil
+			rec.OK = true
+			record(rec)
+			w, h = dw, dh
 		}
 		score, ok := ScoreCandidateDimensions(w, h, destPath, sourceWeight+URLHintScore(rawURL))
 		if !ok {
@@ -731,17 +766,28 @@ func (o *Orchestrator) FindCandidatesWithDiagnostics(
 	mu.Unlock()
 	diag := buildCoverDiagnostics(game.ID, snapAttempts)
 
+	remoteCount := 0
+	for _, c := range candidates {
+		if c.ProviderID != "local" {
+			remoteCount++
+		}
+	}
+
 	activeImg := domain.ActiveProvidersFor(settings, domain.CapabilityImage)
-	if len(candidates) == 0 && len(activeImg) == 0 && strings.TrimSpace(settings.CoverGatewayURL) == "" && !HasConfiguredWebSearchAPI(settings) {
-		diag.FailedSources = []domain.SourceFailureDiagnostic{{
+	allDisabled := len(activeImg) == 0 && strings.TrimSpace(settings.CoverGatewayURL) == "" && !HasConfiguredWebSearchAPI(settings)
+	if allDisabled {
+		diag.FailedSources = append(diag.FailedSources, domain.SourceFailureDiagnostic{
 			Source:  "全部图源",
 			Status:  "disabled",
 			Message: "所有横版图图源均已关闭",
-		}}
-		return nil, diag, domain.WrapError(domain.ErrValidation, "provider_disabled", "所有横版图图源均已关闭，请在设置中至少启用一个图源", "", nil)
+		})
+		if len(candidates) == 0 {
+			return nil, diag, domain.WrapError(domain.ErrValidation, "provider_disabled", "所有横版图图源均已关闭，请在设置中至少启用一个图源", "", nil)
+		}
 	}
 
-	if len(candidates) == 0 && len(snapAttempts) == 0 && len(activeImg) > 0 && o.missingRequiredAPIKeysOnly(settings, activeImg) {
+	missingKeysOnly := len(snapAttempts) == 0 && len(activeImg) > 0 && o.missingRequiredAPIKeysOnly(settings, activeImg)
+	if missingKeysOnly && !allDisabled {
 		var missingDiag []domain.SourceFailureDiagnostic
 		for _, p := range activeImg {
 			if !o.isImageSourceConfigured(p.ID) {
@@ -755,16 +801,20 @@ func (o *Orchestrator) FindCandidatesWithDiagnostics(
 		}
 		diag.FailedSources = missingDiag
 		diag.TotalSources = len(missingDiag)
-		return nil, diag, nil
+		if len(candidates) == 0 {
+			return nil, diag, nil
+		}
 	}
 
-	summary := SummarizeCoverSearch(len(candidates), snapAttempts)
-	if summary.Status == SearchStatusNetworkError || (len(candidates) == 0 && hasUnrecoveredImageDownloadFailure(snapAttempts)) {
+	summary := SummarizeCoverSearch(remoteCount, snapAttempts)
+	allExternalFailed := summary.Status == SearchStatusNetworkError || (remoteCount == 0 && hasUnrecoveredImageDownloadFailure(snapAttempts))
+	if allExternalFailed && len(candidates) == 0 {
 		return nil, diag, classifyCoverSearchError(diag)
 	}
 
 	ordered := metadata.OrderCoverCandidates(settings, candidates)
-	if len(ordered) > 0 && o.Cache != nil {
+	shouldCache := len(ordered) > 0 && remoteCount > 0 && !allDisabled && !missingKeysOnly && !allExternalFailed
+	if shouldCache && o.Cache != nil {
 		if err := o.Cache.WriteCandidates(game, ordered); err != nil {
 			return ordered, diag, err
 		}
@@ -870,6 +920,12 @@ func classifyCoverAttemptFailure(rec AttemptRecord) (status, msg string) {
 	}
 	if rec.HTTPStatus >= 400 {
 		return "failed", fmt.Sprintf("服务返回 HTTP %d", rec.HTTPStatus)
+	}
+	if rec.ErrorKind == "invalid_url" {
+		return "failed", "搜图网关地址格式无效（需以 http:// 或 https:// 开头）"
+	}
+	if rec.ErrorKind == "io" {
+		return "failed", "写入候选图片缓存失败"
 	}
 	if rec.Status == domain.NetStatusParseError || rec.ErrorKind == "parse" {
 		return "failed", "响应数据解析失败"

@@ -17,6 +17,7 @@ import { horizontalScrollAmount } from "../../domain/horizontalScroll";
 import { formatPlayTime } from "../../domain/playTime";
 import { useUiStore } from "../../stores/uiStore";
 import type { ThemeViewProps } from "../contract";
+import { HeroImageFallback, ThemeThumbImg, useGameHeroImage } from "../GameMediaFallback";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
@@ -77,13 +78,14 @@ export function CinemaLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
+  const hero = useGameHeroImage(selected, selectedImage);
 
   return (
     <>
       <div
         className="backdrop"
         style={{
-          backgroundImage: selectedImage ? `url("${selectedImage}")` : undefined,
+          backgroundImage: hero.resolvedSrc ? `url("${hero.resolvedSrc}")` : undefined,
           backgroundPosition: cinemaBackdropPosition(selected)
         }}
       />
@@ -229,11 +231,7 @@ export function CinemaLayout({ view }: { view: ThemeViewProps }) {
                     }}
                   >
                     <div className="collection-poster-art">
-                      {posterImage ? (
-                        <img src={posterImage} alt="" decoding="async" draggable={false} />
-                      ) : (
-                        <Gamepad2 size={24} />
-                      )}
+                      <ThemeThumbImg game={game} fallbackUrl={posterImage} iconSize={24} />
                       {(game.playCount ?? 0) > 0 && (
                         <span className="collection-badge">{Math.min(game.playCount ?? 0, 99)}</span>
                       )}
@@ -262,7 +260,21 @@ export function CinemaLayout({ view }: { view: ThemeViewProps }) {
         ) : selected ? (
           <section className="feature">
             <div className="showcase-art">
-              {!selectedImage && <Gamepad2 size={72} />}
+              {hero.resolvedSrc && (
+                <img
+                  src={hero.resolvedSrc}
+                  alt=""
+                  aria-hidden="true"
+                  data-hero-probe="true"
+                  style={{ position: "absolute", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
+                  onError={hero.onError}
+                />
+              )}
+              {hero.allFailed ? (
+                <HeroImageFallback gameId={selected.id} />
+              ) : (
+                !hero.resolvedSrc && <Gamepad2 size={72} />
+              )}
               <div className="showcase-glow" />
               <div className="showcase-overlay">
                 <p>{selected.developer || "Visual Novel"}</p>
@@ -336,11 +348,12 @@ export function CinemaLayout({ view }: { view: ThemeViewProps }) {
                       aria-label={shownTitle}
                     >
                       <div className="shelf-cover">
-                        {thumb ? (
-                          <img src={thumb} alt="" loading={index < 6 ? "eager" : "lazy"} decoding="async" draggable={false} />
-                        ) : (
-                          <Gamepad2 size={30} />
-                        )}
+                        <ThemeThumbImg
+                          game={game}
+                          fallbackUrl={thumb}
+                          iconSize={30}
+                          loading={index < 6 ? "eager" : "lazy"}
+                        />
                         <span>{shownTitle}</span>
                       </div>
                     </button>

@@ -167,7 +167,13 @@ func ToDLsitePatch(
 			st := domain.TranslationAlreadyZh
 			patch.TranslationStatus = &st
 			patch.TranslationUpdatedAt = &updatedAt
+		} else if isDifferentMetadataWork(game, src, srcID) {
+			empty := ""
+			patch.DescriptionZh = &empty
 		}
+	} else if isDifferentMetadataWork(game, src, srcID) && game.DescriptionZh != "" {
+		empty := ""
+		patch.DescriptionZh = &empty
 	}
 	if domain.CanProviderServe(settings, "community", domain.CapabilityImage) {
 		coverTarget := strings.TrimSpace(game.CoverPath)

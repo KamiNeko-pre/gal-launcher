@@ -1,8 +1,15 @@
 package media
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,7 +17,12 @@ import (
 	"sync"
 
 	"gal-launcher-v2/internal/domain"
+
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/webp"
 )
+
+const invalidImageMessage = "所选文件不是有效的图片或文件为空"
 
 var supportedImageExtensions = map[string]bool{
 	".jpg":  true,
@@ -19,9 +31,132 @@ var supportedImageExtensions = map[string]bool{
 	".webp": true,
 	".bmp":  true,
 	".gif":  true,
+	".avif": true,
+	".ico":  true,
 }
 
-var hashLookupExts = []string{".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+var hashLookupExts = []string{".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".avif", ".ico"}
+
+// DetectImageFormat identifies supported image formats by magic bytes/header structure.
+func DetectImageFormat(data []byte) (ext string, contentType string, ok bool) {
+	if len(data) == 0 {
+		return "", "", false
+	}
+	if len(data) >= 8 &&
+		data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 &&
+		data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A {
+		return ".png", "image/png", true
+	}
+	if len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
+		return ".jpg", "image/jpeg", true
+	}
+	if len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a") {
+		return ".gif", "image/gif", true
+	}
+	if len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return ".webp", "image/webp", true
+	}
+	if len(data) >= 14 && data[0] == 'B' && data[1] == 'M' {
+		return ".bmp", "image/bmp", true
+	}
+	if len(data) >= 22 && data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x01 && data[3] == 0x00 {
+		if binary.LittleEndian.Uint16(data[4:6]) > 0 {
+			return ".ico", "image/x-icon", true
+		}
+	}
+	if len(data) >= 16 && string(data[4:8]) == "ftyp" {
+		boxSize := uint64(binary.BigEndian.Uint32(data[0:4]))
+		if boxSize == 0 || boxSize > uint64(len(data)) {
+			boxSize = uint64(len(data))
+		}
+		if boxSize >= 16 {
+			major := string(data[8:12])
+			if major == "avif" || major == "avis" {
+				return ".avif", "image/avif", true
+			}
+			for off := uint64(16); off+4 <= boxSize; off += 4 {
+				brand := string(data[off : off+4])
+				if brand == "avif" || brand == "avis" {
+					return ".avif", "image/avif", true
+				}
+			}
+		}
+	}
+	return "", "", false
+}
+
+// ValidateImageBytes verifies data is non-empty and a valid supported image.
+// For formats with Go decoders (PNG/JPEG/GIF/WebP/BMP) it also validates image header dimensions.
+func ValidateImageBytes(data []byte) (ext string, contentType string, err error) {
+	if len(data) == 0 {
+		return "", "", domain.WrapError(domain.ErrValidation, "empty-image", invalidImageMessage, "", nil)
+	}
+	detExt, detCT, ok := DetectImageFormat(data)
+	if !ok {
+		return "", "", domain.WrapError(domain.ErrValidation, "invalid-image", invalidImageMessage, "", nil)
+	}
+	if detExt != ".avif" && detExt != ".ico" {
+		cfg, _, decErr := image.DecodeConfig(bytes.NewReader(data))
+		if decErr != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return "", "", domain.WrapError(domain.ErrValidation, "invalid-image", invalidImageMessage, "", decErr)
+		}
+	}
+	return detExt, detCT, nil
+}
+
+// ValidateImageFile verifies filePath exists, is a non-empty regular file, and contains a valid supported image.
+func ValidateImageFile(filePath string) (ext string, contentType string, err error) {
+	if strings.TrimSpace(filePath) == "" {
+		return "", "", domain.NewError(domain.ErrPathInvalid, "图片路径不能为空")
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", "", domain.WrapError(domain.ErrNotFound, "stat", "找不到源图片文件", filePath, err)
+		}
+		return "", "", domain.WrapError(domain.ErrIO, "open-image", "无法读取图片文件", filePath, err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", "", domain.WrapError(domain.ErrIO, "stat-image", "无法读取图片文件信息", filePath, err)
+	}
+	if info.IsDir() || !info.Mode().IsRegular() {
+		return "", "", domain.NewError(domain.ErrPathInvalid, "源路径不是常规文件")
+	}
+	if info.Size() == 0 {
+		return "", "", domain.WrapError(domain.ErrValidation, "empty-image", invalidImageMessage, filePath, nil)
+	}
+
+	var hdr [512]byte
+	n, readErr := io.ReadFull(f, hdr[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return "", "", domain.WrapError(domain.ErrIO, "read-image", "读取图片文件失败", filePath, readErr)
+	}
+	detExt, detCT, ok := DetectImageFormat(hdr[:n])
+	if !ok {
+		return "", "", domain.WrapError(domain.ErrValidation, "invalid-image", invalidImageMessage, filePath, nil)
+	}
+	if detExt != ".avif" && detExt != ".ico" {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return "", "", domain.WrapError(domain.ErrIO, "seek-image", "读取图片文件失败", filePath, err)
+		}
+		cfg, _, decErr := image.DecodeConfig(f)
+		if decErr != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return "", "", domain.WrapError(domain.ErrValidation, "invalid-image", invalidImageMessage, filePath, decErr)
+		}
+	}
+	return detExt, detCT, nil
+}
+
+func resolveArchiveExt(detectedExt, requestedOrSourcePath string) string {
+	reqExt := strings.ToLower(strings.TrimSpace(filepath.Ext(strings.TrimSpace(requestedOrSourcePath))))
+	if detectedExt == ".jpg" && reqExt == ".jpeg" {
+		return ".jpeg"
+	}
+	return detectedExt
+}
 
 // ArchivedAsset describes a content-addressed file stored in the media archive.
 type ArchivedAsset struct {
@@ -124,12 +259,17 @@ func (a *Archiver) ArchiveFile(sourcePath string) (ArchivedAsset, error) {
 		return ArchivedAsset{}, domain.NewError(domain.ErrPathInvalid, "源路径不是常规文件")
 	}
 
+	detExt, _, err := ValidateImageFile(absSrc)
+	if err != nil {
+		return ArchivedAsset{}, err
+	}
+
 	hash, size, err := hashFile(absSrc)
 	if err != nil {
 		return ArchivedAsset{}, domain.WrapError(domain.ErrIO, "hash", "读取源图片校验和失败", absSrc, err)
 	}
 
-	ext := normalizeImageExt(absSrc)
+	ext := resolveArchiveExt(detExt, absSrc)
 	dest := filepath.Join(a.assetsRoot, hash+ext)
 
 	lock := a.hashMutex(hash + ext)
@@ -162,12 +302,13 @@ func (a *Archiver) ArchiveFile(sourcePath string) (ArchivedAsset, error) {
 
 // ArchiveBytes writes raw image bytes into the content-addressed archive safely under concurrency.
 func (a *Archiver) ArchiveBytes(data []byte, ext string) (ArchivedAsset, error) {
-	if len(data) == 0 {
-		return ArchivedAsset{}, domain.NewError(domain.ErrValidation, "图片数据为空")
+	detExt, _, err := ValidateImageBytes(data)
+	if err != nil {
+		return ArchivedAsset{}, err
 	}
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
-	safeExt := normalizeImageExt("file" + ext)
+	safeExt := resolveArchiveExt(detExt, "file"+ext)
 	dest := filepath.Join(a.assetsRoot, hash+safeExt)
 
 	lock := a.hashMutex(hash + safeExt)
@@ -238,7 +379,7 @@ func normalizeImageExt(p string) string {
 	if supportedImageExtensions[ext] {
 		return ext
 	}
-	return ".jpg"
+	return ""
 }
 
 func hashFile(path string) (string, int64, error) {

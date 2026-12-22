@@ -18,6 +18,10 @@ export function DeleteExtension(arg1) {
   return window['go']['app']['MetadataService']['DeleteExtension'](arg1);
 }
 
+export function DismissMetadataTask(arg1) {
+  return window['go']['app']['MetadataService']['DismissMetadataTask'](arg1);
+}
+
 export function EnqueueMetadata(arg1) {
   return window['go']['app']['MetadataService']['EnqueueMetadata'](arg1);
 }

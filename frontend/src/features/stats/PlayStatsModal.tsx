@@ -112,6 +112,7 @@ export function PlayStatsModal() {
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const [stats, setStats] = useState<PlayStatsSummary | null>(null);
+  const [knownYears, setKnownYears] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [hoveredDay, setHoveredDay] = useState<{ date: string; x: number; y: number; placeBelow: boolean } | null>(null);
@@ -131,13 +132,22 @@ export function PlayStatsModal() {
     const request = ++statsRequestRef.current;
     setLoading(true);
     setError("");
+    setStats(null);
     setHoveredDay(null);
     setSelectedDate(null);
     try {
       const data = await getLauncherApi().session.getPlayStats(targetYear);
-      if (request === statsRequestRef.current) setStats(data);
+      if (request === statsRequestRef.current) {
+        setStats(data);
+        if (Array.isArray(data?.availableYears) && data.availableYears.length > 0) {
+          setKnownYears((prev) => Array.from(new Set([...prev, ...data.availableYears])));
+        }
+      }
     } catch (err) {
-      if (request === statsRequestRef.current) setError(normalizeApiError(err, "读取游玩统计失败").message);
+      if (request === statsRequestRef.current) {
+        setStats(null);
+        setError(normalizeApiError(err, "读取游玩统计失败").message);
+      }
     } finally {
       if (request === statsRequestRef.current) setLoading(false);
     }
@@ -170,9 +180,9 @@ export function PlayStatsModal() {
   }, [stats?.heatmap]);
 
   const years = useMemo(() => {
-    const set = new Set<number>([currentYear, year, ...(stats?.availableYears || [])]);
+    const set = new Set<number>([currentYear, year, ...knownYears, ...(stats?.availableYears || [])]);
     return Array.from(set).sort((a, b) => b - a);
-  }, [currentYear, year, stats?.availableYears]);
+  }, [currentYear, year, knownYears, stats?.availableYears]);
 
   if (!isOpen) return null;
 
@@ -332,6 +342,12 @@ export function PlayStatsModal() {
           </p>
         )}
 
+        {error && !stats ? (
+          <div className="candidate-empty" style={{ margin: "20px", textAlign: "center" }}>
+            <p>未能加载 {year} 年游玩统计，请点击上方「重试」或切换其他年份。</p>
+          </div>
+        ) : (
+        <>
         <div className="stats-kpi-grid">
           <div className="stats-kpi-card">
             <span>
@@ -555,6 +571,8 @@ export function PlayStatsModal() {
             gamesById={gamesById}
             onSelectGame={handleNavigateToGame}
           />
+        )}
+        </>
         )}
 
         <form className="stats-backfill-form" onSubmit={(e) => void handleBackfillSubmit(e)}>

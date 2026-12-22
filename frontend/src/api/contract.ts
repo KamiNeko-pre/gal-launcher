@@ -85,6 +85,7 @@ export interface SessionServiceAPI {
   getActiveSessions(): Promise<SessionObservation[]>;
   retryMagpieScaling(gameId: string, sessionId: string): Promise<MagpieSessionStatus>;
   retrySessionSave(sessionId: string): Promise<{ ok: boolean }>;
+  forceEndSession?(sessionId: string): Promise<void>;
   applyPlayTimeAdjustment(payload: {
     gameId: string;
     targetSeconds?: number;
@@ -124,17 +125,19 @@ export interface MetadataServiceAPI {
   cancelMetadataQueue(): Promise<MetadataQueueSummary>;
   resumeMetadataQueue(): Promise<MetadataQueueSummary>;
   retryMetadataFailures(): Promise<string[]>;
+  dismissMetadataTask?(gameId?: string): Promise<MetadataQueueSummary>;
   resolveMetadataReview(
     gameId: string,
     result:
       | { kind: "apply"; metadata: Partial<PickedLaunchFile> }
       | { kind: "unmatched"; confidence?: number }
+      | { kind: "dismiss" }
   ): Promise<{ id: string; status: string; game?: Game }>;
   searchMetadataCandidates(gameId: string, keyword?: string): Promise<MetadataCandidate[]>;
   applyMetadataPatch(request: ApplyMetadataPatchRequest): Promise<Game>;
   retranslateDescription(gameId: string): Promise<Game>;
   lookupBangumiRating(gameId: string): Promise<Game>;
-  openBangumi(gameId: string): Promise<{ game: Game; url: string }>;
+  openBangumi(gameId: string): Promise<{ game: Game; url: string; matched?: boolean; error?: string }>;
   rescanLocalMetadata(gameId: string): Promise<Game>;
   fetchDiscoverFeed(req: DiscoverFeedRequest): Promise<DiscoverFeedResult>;
   addDiscoverItemToWishlist(item: DiscoverItem): Promise<Game>;

@@ -4,6 +4,7 @@ import { isGameNsfw } from "../../domain/nsfw";
 import { formatPlayTime } from "../../domain/playTime";
 import { useUiStore } from "../../stores/uiStore";
 import type { ThemeViewProps } from "../contract";
+import { HeroImageFallback, useGameHeroImage } from "../GameMediaFallback";
 import { ThemeFilterControls } from "../ThemeFilterControls";
 import { ThemeScopeSelect } from "../ThemeScopeSelect";
 import { useManualReorder } from "../useManualReorder";
@@ -63,7 +64,8 @@ export function EditorialLayout({ view }: { view: ThemeViewProps }) {
     sort: collectionSort,
     reorder: reorderVisibleGames
   });
-  const heroFrame = useNaturalAspectRatio(selectedImage, selected);
+  const hero = useGameHeroImage(selected, selectedImage);
+  const heroFrame = useNaturalAspectRatio(hero.resolvedSrc, selected);
 
   const lastFlipAt = useRef(-Infinity);
   const [turning, setTurning] = useState<{ dir: "prev" | "next"; targetId: string } | null>(null);
@@ -268,14 +270,14 @@ export function EditorialLayout({ view }: { view: ThemeViewProps }) {
             <div className="folio">p. {String(folio).padStart(3, "0")}</div>
             <div className="plate-slot">
               <div
-                className={selectedImage ? "plate has-image" : "plate is-empty"}
-                style={selectedImage ? heroFrame.ratioStyle : undefined}
+                className={hero.resolvedSrc ? "plate has-image" : "plate is-empty"}
+                style={hero.resolvedSrc ? heroFrame.ratioStyle : undefined}
               >
-                {selectedImage ? (
+                {hero.resolvedSrc ? (
                   <img
                     ref={heroFrame.imgRef}
                     className="plate-img"
-                    src={selectedImage}
+                    src={hero.resolvedSrc}
                     style={heroFrame.imgStyle}
                     alt=""
                     loading="eager"
@@ -283,7 +285,10 @@ export function EditorialLayout({ view }: { view: ThemeViewProps }) {
                     draggable={false}
                     decoding="async"
                     onLoad={heroFrame.onLoad}
+                    onError={hero.onError}
                   />
+                ) : hero.allFailed ? (
+                  <HeroImageFallback gameId={selected.id} />
                 ) : (
                   <div className="plate-empty">NO IMAGE</div>
                 )}

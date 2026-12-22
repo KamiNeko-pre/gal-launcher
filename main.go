@@ -21,7 +21,7 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-var appVersion = "2.0.0"
+var appVersion = "2.0.1"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {

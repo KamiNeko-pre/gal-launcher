@@ -21,13 +21,18 @@ export function MetadataQueueBanner() {
   const [dismissed, setDismissed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retryingGameId, setRetryingGameId] = useState<string | null>(null);
+  const [dismissingGameId, setDismissingGameId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState("");
   const syncedMissingTasksRef = useRef(false);
 
   const { summary, tasksById } = metadataQueue;
   const tasks = Object.values(tasksById);
   const reviewTasks = tasks.filter((t) => t.status === "review");
+  const unmatchedTasks = tasks.filter((t) => t.status === "unmatched");
   const failedTasks = tasks.filter((t) => t.status === "failed");
+  const actionableTasks = tasks.filter(
+    (t) => t.status === "failed" || t.status === "unmatched" || t.status === "review"
+  );
 
   const processingCount = summary.processing ?? 0;
   const pendingCount = summary.pending ?? 0;
@@ -35,6 +40,7 @@ export function MetadataQueueBanner() {
   const activeCount = isCancelled ? processingCount : processingCount + pendingCount;
   const remainingCount = processingCount + pendingCount;
   const reviewCount = Math.max(summary.review ?? 0, reviewTasks.length);
+  const unmatchedCount = Math.max(summary.unmatched ?? 0, unmatchedTasks.length);
   const failedCount = Math.max(summary.failed ?? 0, failedTasks.length);
   const total = Math.max(summary.total ?? 0, summary.processed ?? 0);
   const processed = summary.processed ?? 0;
@@ -45,6 +51,7 @@ export function MetadataQueueBanner() {
     activeCount > 0 ||
     (isCancelled && pendingCount > 0) ||
     reviewCount > 0 ||
+    unmatchedCount > 0 ||
     failedCount > 0 ||
     Boolean(queueError);
 
@@ -55,7 +62,11 @@ export function MetadataQueueBanner() {
   }, [isCancelled, activeCount, dismissed]);
 
   useEffect(() => {
-    if (failedCount > failedTasks.length && !syncedMissingTasksRef.current) {
+    const missingDetails =
+      failedCount > failedTasks.length ||
+      unmatchedCount > unmatchedTasks.length ||
+      reviewCount > reviewTasks.length;
+    if (missingDetails && !syncedMissingTasksRef.current) {
       syncedMissingTasksRef.current = true;
       void getLauncherApi()
         .metadata.getMetadataQueue()
@@ -63,10 +74,10 @@ export function MetadataQueueBanner() {
         .catch((err) => {
           setBannerError(normalizeApiError(err, "读取失败任务明细失败").message);
         });
-    } else if (failedCount === 0) {
+    } else if (failedCount === 0 && unmatchedCount === 0 && reviewCount === 0) {
       syncedMissingTasksRef.current = false;
     }
-  }, [failedCount, failedTasks.length, setMetadataQueueSnapshot]);
+  }, [failedCount, failedTasks.length, unmatchedCount, unmatchedTasks.length, reviewCount, reviewTasks.length, setMetadataQueueSnapshot]);
 
   if (!hasVisibleWork || (canDismiss && dismissed)) {
     return null;
@@ -114,6 +125,29 @@ export function MetadataQueueBanner() {
       setBannerError(normalizeApiError(error, "重试单条资料任务失败").message);
     } finally {
       setRetryingGameId(null);
+    }
+  }
+
+  async function handleDismissTask(gameId: string) {
+    setBannerError("");
+    setDismissingGameId(gameId);
+    try {
+      const api = getLauncherApi().metadata;
+      if (typeof api.dismissMetadataTask === "function") {
+        await api.dismissMetadataTask(gameId);
+      } else {
+        await api.resolveMetadataReview(gameId, { kind: "dismiss" });
+      }
+      await refreshSnapshot().catch((refreshErr) => {
+        setBannerError(normalizeApiError(refreshErr, "刷新资料队列状态失败").message);
+      });
+      const game = gamesById[gameId];
+      const title = game ? resolveDisplayTitle(game, displayTitlePreference) : gameId;
+      showToast(`已忽略并保留《${title}》的本地资料`);
+    } catch (error) {
+      setBannerError(normalizeApiError(error, "忽略资料任务失败").message);
+    } finally {
+      setDismissingGameId(null);
     }
   }
 
@@ -191,7 +225,9 @@ export function MetadataQueueBanner() {
                       : "已取消资料匹配"
                 : failedCount > 0
                   ? `资料匹配部分失败 (${failedCount} 项)`
-                  : "资料匹配需要处理"}
+                  : unmatchedCount > 0
+                    ? `资料匹配未找到 (${unmatchedCount} 项)`
+                    : "资料匹配需要处理"}
           </strong>
         </span>
         <div className="metadata-queue-head-actions">
@@ -230,6 +266,7 @@ export function MetadataQueueBanner() {
           <div className="metadata-queue-counts">
             {summary.autoCompleted > 0 && <span>已自动补全 {summary.autoCompleted}</span>}
             {reviewCount > 0 && <span>待确认 {reviewCount}</span>}
+            {unmatchedCount > 0 && <span>未匹配 {unmatchedCount}</span>}
             {failedCount > 0 && <span>失败 {failedCount}</span>}
             {isCancelled && pendingCount > 0 && <span>未开始 {pendingCount}</span>}
           </div>
@@ -251,7 +288,7 @@ export function MetadataQueueBanner() {
             </div>
           )}
 
-          {failedTasks.length > 0 && (
+          {actionableTasks.length > 0 && (
             <div style={{ display: "grid", gap: "6px" }}>
               <button
                 type="button"
@@ -260,11 +297,11 @@ export function MetadataQueueBanner() {
                 aria-expanded={failuresExpanded}
                 onClick={() => setFailuresExpanded((v) => !v)}
               >
-                {failuresExpanded ? "收起失败明细" : `展开失败明细 (${failedTasks.length})`}
+                {failuresExpanded ? "收起待处理明细" : `展开待处理明细 (${actionableTasks.length})`}
               </button>
               {failuresExpanded && (
                 <ul
-                  aria-label="资料匹配失败明细"
+                  aria-label={failedTasks.length > 0 ? "资料匹配失败明细" : "资料匹配待处理明细"}
                   style={{
                     listStyle: "none",
                     margin: 0,
@@ -275,11 +312,24 @@ export function MetadataQueueBanner() {
                     overflowY: "auto"
                   }}
                 >
-                  {failedTasks.map((task) => {
+                  {actionableTasks.map((task) => {
                     const game = gamesById[task.gameId];
                     const gameTitle = game ? resolveDisplayTitle(game, displayTitlePreference) : task.gameId;
-                    const reason = task.error?.message || "资料源请求失败，请检查网络或代理设置";
+                    const statusReason: "unmatched" | "failed" | "review" =
+                      task.status === "unmatched"
+                        ? "unmatched"
+                        : task.status === "review"
+                          ? "review"
+                          : "failed";
+                    const reason =
+                      statusReason === "unmatched"
+                        ? "未找到高置信度匹配，请改用日文原名/链接手动搜索或保留本地资料"
+                        : statusReason === "review"
+                          ? "发现多条相近候选，请确认正确作品或保留本地资料"
+                          : task.error?.message || "资料源请求失败，请检查网络或代理设置";
                     const isRetryingThis = retryingGameId === task.gameId;
+                    const isDismissingThis = dismissingGameId === task.gameId;
+                    const rowBusy = busy || isRetryingThis || isDismissingThis;
                     return (
                       <li
                         key={task.id}
@@ -300,22 +350,35 @@ export function MetadataQueueBanner() {
                             <button
                               type="button"
                               className="text-button"
-                              disabled={busy || isRetryingThis}
-                              onClick={() => openMetadataPicker(task.gameId, false)}
+                              disabled={rowBusy}
+                              onClick={() =>
+                                openMetadataPicker(task.gameId, statusReason === "review", {
+                                  reason: statusReason,
+                                  message: reason
+                                })
+                              }
                             >
-                              手动匹配
+                              {statusReason === "failed" ? "手动匹配" : "手动搜索"}
                             </button>
                             <button
                               type="button"
                               className="text-button"
-                              disabled={busy || isRetryingThis}
+                              disabled={rowBusy}
                               onClick={() => void handleRetrySingle(task.gameId)}
                             >
                               {isRetryingThis ? "重试中…" : "重试"}
                             </button>
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={rowBusy}
+                              onClick={() => void handleDismissTask(task.gameId)}
+                            >
+                              {isDismissingThis ? "处理中…" : "忽略/保留本地"}
+                            </button>
                           </div>
                         </div>
-                        <small style={{ color: "var(--modal-danger-text, #f87171)", fontSize: "11px", overflowWrap: "anywhere" }}>
+                        <small style={{ color: statusReason === "failed" ? "var(--modal-danger-text, #f87171)" : "var(--text-muted, inherit)", fontSize: "11px", overflowWrap: "anywhere" }}>
                           {reason}
                         </small>
                       </li>
@@ -335,6 +398,15 @@ export function MetadataQueueBanner() {
             {failedCount > 0 && (
               <button type="button" title="重试全部失败" disabled={busy} onClick={() => void handleRetryFailures()}>
                 重试失败 ({failedCount})
+              </button>
+            )}
+            {failedCount > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => useUiStore.getState().setIsThemeOpen(true, "data")}
+              >
+                检查资料源设置
               </button>
             )}
             {!isCancelled && activeCount > 0 && (

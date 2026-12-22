@@ -184,7 +184,7 @@ func (s *ImportService) PickFolder() (*string, error) {
 // PickImage opens a native image file picker.
 func (s *ImportService) PickImage() (*string, error) {
 	selected, err := s.c.dialogs.OpenFile("选择图片文件", "", []DialogFilter{
-		{DisplayName: "图片文件 (*.png, *.jpg, *.jpeg, *.webp, *.bmp)", Pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp"},
+		{DisplayName: "图片文件 (*.png, *.jpg, *.jpeg, *.webp, *.bmp, *.avif, *.ico, *.gif)", Pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.avif;*.ico;*.gif"},
 	})
 	if err != nil || strings.TrimSpace(selected) == "" {
 		return nil, err
@@ -513,6 +513,7 @@ func (s *ImportService) ImportDroppedPaths(paths []string) (ImportDroppedResult,
 	}
 
 	var combinedScan *domain.LaunchScanResult
+	var scanFailures []ImportItemFailure
 	if len(folderRoots) > 0 {
 		scanCtx, cancel, seq := s.startScanContext()
 
@@ -520,8 +521,15 @@ func (s *ImportService) ImportDroppedPaths(paths []string) (ImportDroppedResult,
 
 		s.finishScanContext(seq, cancel)
 
-		if sErr != nil && len(res.Candidates) == 0 && len(res.Items) == 0 {
-			return ImportDroppedResult{}, sErr
+		if sErr != nil {
+			if len(res.Candidates) == 0 && len(res.Items) == 0 {
+				return ImportDroppedResult{}, sErr
+			}
+			scanFailures = append(scanFailures, ImportItemFailure{
+				Index:  -1,
+				Path:   strings.Join(folderRoots, "; "),
+				Reason: sErr.Error(),
+			})
 		}
 		combinedScan = &res
 		// Group non-recommended sibling candidates under the same installPath as alternateLaunchPaths
@@ -589,9 +597,13 @@ func (s *ImportService) ImportDroppedPaths(paths []string) (ImportDroppedResult,
 	if err != nil {
 		return ImportDroppedResult{}, err
 	}
+	failures := imported.Failures
+	if len(scanFailures) > 0 {
+		failures = append(scanFailures, failures...)
+	}
 	return ImportDroppedResult{
 		Games:      imported.Games,
-		Failures:   imported.Failures,
+		Failures:   failures,
 		ScanResult: combinedScan,
 	}, nil
 }
@@ -599,10 +611,7 @@ func (s *ImportService) ImportDroppedPaths(paths []string) (ImportDroppedResult,
 func (s *ImportService) buildPickedLaunchFile(filePath string) PickedLaunchFile {
 	iconMeta := launcher.ReadLaunchIconMetadata(filePath, s.c.fsAdapter(), s.c.shortcutReader(), s.c.iconExtractor())
 	dir := filepath.Dir(filePath)
-	title := strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
-	if title == "" {
-		title = filepath.Base(dir)
-	}
+	title := launcher.InferTitleFromLaunchPath(filePath)
 	out := PickedLaunchFile{
 		Title:             title,
 		ExecutablePath:    filePath,

@@ -219,7 +219,13 @@ func ToSteamPatch(
 			st := domain.TranslationAlreadyZh
 			patch.TranslationStatus = &st
 			patch.TranslationUpdatedAt = &updatedAt
+		} else if isDifferentMetadataWork(game, src, srcID) {
+			empty := ""
+			patch.DescriptionZh = &empty
 		}
+	} else if isDifferentMetadataWork(game, src, srcID) && game.DescriptionZh != "" {
+		empty := ""
+		patch.DescriptionZh = &empty
 	}
 	if len(detail.Genres) > 0 {
 		tags := append([]string(nil), game.Tags...)

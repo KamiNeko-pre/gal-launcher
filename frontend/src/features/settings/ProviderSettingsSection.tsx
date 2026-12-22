@@ -367,7 +367,7 @@ export function ProviderSettingsSection({ onDirtyChange }: { onDirtyChange?: (di
             保存网关
           </button>
           <button type="button" className="soft-button" disabled={!ready || gatewayTesting} onClick={() => void testGatewayConnection()}>
-            {gatewayTesting ? "测试中..." : "测试连接"}
+            {gatewayTesting ? "测试中..." : "测试网关连接"}
           </button>
         </div>
         {gatewayStatus && (

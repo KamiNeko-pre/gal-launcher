@@ -88,31 +88,80 @@ export function App() {
     [errorNotices]
   );
 
+  const enqueueImportedMetadata = async (gameIds: string[], trackSingle: boolean) => {
+    if (!gameIds.length) return;
+    if (trackSingle && gameIds.length === 1) {
+      useTaskStore.getState().trackSingleImportMetadata(gameIds[0]);
+    }
+    try {
+      await getLauncherApi().metadata.enqueueMetadata(gameIds);
+    } catch (err) {
+      const normalized = normalizeApiError(err, "加入后台资料匹配队列失败");
+      pushErrorNotice({
+        severity: "modal",
+        code: normalized.code,
+        title: "加入后台资料匹配队列失败",
+        guidance: "游戏已成功导入，但自动资料匹配未能入队。可重试或稍后在详情页手动搜索资料。",
+        details: normalized.message,
+        actions: [
+          { label: "重试资料匹配", variant: "primary", run: () => enqueueImportedMetadata(gameIds, trackSingle) }
+        ]
+      });
+    }
+  };
+
   const processDroppedPaths = async (paths: string[]) => {
     if (!paths.length) return;
     const api = getLauncherApi();
     const beforeIds = new Set(useLibraryStore.getState().games.map((g) => g.id));
     const pickSingleFileAndImport = async () => {
-      const picked = await api.import.pickLaunchFile();
-      if (!picked) return;
-      const imported = await api.import.importGames([picked]);
-      for (const game of imported) applyAuthoritativeGame(game);
-      if (imported.length > 0) {
+      try {
+        const picked = await api.import.pickLaunchFile();
+        if (!picked) return;
+        const imported = await api.import.importGames([picked]);
+        for (const game of imported) applyAuthoritativeGame(game);
+        if (imported.length === 0) {
+          pushErrorNotice({
+            severity: "modal",
+            title: "未能导入所选启动文件",
+            guidance: "所选文件可能已无效或未能创建游戏条目，请重新确认文件后重试。",
+            actions: [{ label: "重新选择启动文件", variant: "primary", run: pickSingleFileAndImport }]
+          });
+          return;
+        }
+        useFilterStore.getState().setSelectedId(imported[0].id);
         showToast(`已手动导入 ${imported.length} 部游戏`);
+        void enqueueImportedMetadata(imported.map((g) => g.id), imported.length === 1);
+      } catch (error) {
+        pushErrorNotice({
+          severity: "modal",
+          title: "手动导入启动文件失败",
+          guidance: "请确认选择了有效的 EXE/BAT/CMD/LNK 文件后重试。",
+          details: normalizeApiError(error).message,
+          actions: [{ label: "重新选择启动文件", variant: "primary", run: pickSingleFileAndImport }]
+        });
       }
     };
     try {
       const res = await api.import.importDroppedPaths(paths);
-      let newCount = 0;
+      const newlyAddedIds: string[] = [];
       let existingCount = 0;
       for (const game of res.games) {
         if (beforeIds.has(game.id)) existingCount += 1;
-        else newCount += 1;
+        else newlyAddedIds.push(game.id);
         applyAuthoritativeGame(game);
+      }
+      const newCount = newlyAddedIds.length;
+      if (newlyAddedIds.length > 0) {
+        useFilterStore.getState().setSelectedId(newlyAddedIds[0]);
+        void enqueueImportedMetadata(newlyAddedIds, newlyAddedIds.length === 1);
       }
       if (res.scanResult) {
         useTaskStore.getState().finishBulkScan(res.scanResult);
       }
+      const hasReviewOrIso = Boolean(
+        res.scanResult?.items?.some((item) => ["iso", "needs-review", "incomplete", "skipped"].includes(item.status))
+      );
       if (res.failures?.length) {
         const failed = res.failures;
         pushErrorNotice({
@@ -124,13 +173,14 @@ export function App() {
         return;
       }
       if (newCount > 0 || existingCount > 0) {
-        showToast(`拖放处理完成：新增 ${newCount} 部，已有 ${existingCount} 部`);
+        showToast(
+          hasReviewOrIso
+            ? `拖放处理完成：新增 ${newCount} 部，已有 ${existingCount} 部；另有待确认或 ISO 项目请在导入列表中确认`
+            : `拖放处理完成：新增 ${newCount} 部，已有 ${existingCount} 部`
+        );
         return;
       }
       const scannedCount = res.scanResult?.scannedFiles ?? 0;
-      const hasReviewOrIso = Boolean(
-        res.scanResult?.items?.some((item) => ["iso", "needs-review", "incomplete", "skipped"].includes(item.status))
-      );
       if (hasReviewOrIso) {
         showToast("已扫描拖入路径，请在导入列表中确认候选或挂载结果");
         return;
@@ -169,6 +219,22 @@ export function App() {
   };
   const processDroppedPathsRef = useRef(processDroppedPaths);
   processDroppedPathsRef.current = processDroppedPaths;
+
+  const routeDroppedPaths = (paths: string[]) => {
+    if (!paths.length) return;
+    const ui = useUiStore.getState();
+    if (ui.isCoverPickerOpen) {
+      window.dispatchEvent(new CustomEvent("gal:native-image-drop", { detail: { target: "cover-picker", paths } }));
+      return;
+    }
+    if (ui.editingGameId) {
+      window.dispatchEvent(new CustomEvent("gal:native-image-drop", { detail: { target: "game-editor", paths } }));
+      return;
+    }
+    void processDroppedPathsRef.current(paths);
+  };
+  const routeDroppedPathsRef = useRef(routeDroppedPaths);
+  routeDroppedPathsRef.current = routeDroppedPaths;
   const [prefsHydrated, setPrefsHydrated] = useState(false);
   const lastSavedScopeRef = useRef<{ scope: string; bookshelfId: string }>({
     scope: "all",
@@ -251,6 +317,7 @@ export function App() {
             summary.processing > 0 ||
             summary.pending > 0 ||
             summary.review > 0 ||
+            summary.unmatched > 0 ||
             summary.failed > 0 ||
             tasks.length > 0
           ) {
@@ -300,6 +367,25 @@ export function App() {
       bus.on("session:observed", (obs) => {
         applyObservation(obs);
         useUiStore.getState().dismissErrorNotice(`steam-observation-${obs.gameId}`);
+        if (obs.state === "frozen") {
+          const game = useLibraryStore.getState().gamesById[obs.gameId];
+          const title = game?.title || obs.gameId;
+          pushErrorNotice({
+            id: `session-frozen-${obs.sessionId}`,
+            severity: "banner",
+            title: "检测到异常冻结的游戏会话",
+            guidance: `「${title}」进程监测中断，计时已暂停${obs.reason ? `（${obs.reason}）` : ""}。若游戏已关闭，请强制结束该异常会话。`,
+            actionLabel: api.session.forceEndSession ? "强制结束异常会话" : undefined,
+            onRecover: api.session.forceEndSession
+              ? async () => {
+                  await api.session.forceEndSession!(obs.sessionId);
+                  showToast(`已强制结束「${title}」的异常会话`);
+                }
+              : undefined
+          });
+        } else {
+          useUiStore.getState().dismissErrorNotice(`session-frozen-${obs.sessionId}`);
+        }
       }),
       bus.on("session:steamUnobserved", (payload) => {
         if (payload?.gameId) {
@@ -309,6 +395,8 @@ export function App() {
       bus.on("session:ended", (event) => {
         endSession(event);
         useUiStore.getState().dismissErrorNotice(scalingNoticeId(event.sessionId));
+        useUiStore.getState().dismissErrorNotice(`session-frozen-${event.sessionId}`);
+        useUiStore.getState().dismissErrorNotice(`session-snapshot-${event.sessionId}`);
         if (event.game) applyAuthoritativeGame(event.game);
       }),
       bus.on("session:recovered", (sessions) => {
@@ -317,7 +405,33 @@ export function App() {
           showToast(
             `已恢复 ${sessions.length} 条中断会话的已观测时长（未自动补记未观测时段）`
           );
+          void hydrate(api).catch((error) => {
+            console.warn("[session] hydrate after recovery failed", normalizeApiError(error).message);
+          });
         }
+      }),
+      bus.on("session:recoveryFailed", (payload) => {
+        pushErrorNotice({
+          id: "session-recovery-failed",
+          severity: "modal",
+          title: payload?.journalDamaged ? "游玩会话日志损坏，未能自动恢复" : "异常中断会话恢复失败",
+          guidance: payload?.journalDamaged
+            ? "本地会话恢复日志已损坏，本次未自动补记中断时长，不影响已有游戏库数据。请在详情页核对游玩时长或手动修正。"
+            : "未能自动恢复上次异常中断的游玩会话，请在详情页核对或手动修正游玩时长。",
+          details: normalizeApiError(payload?.message || payload, "会话恢复失败").message
+        });
+      }),
+      bus.on("session:snapshotWarning", (payload) => {
+        const game = payload?.gameId ? useLibraryStore.getState().gamesById[payload.gameId] : null;
+        pushErrorNotice({
+          id: `session-snapshot-${payload?.sessionId || "warn"}`,
+          severity: "banner",
+          title: "游玩时长记录快照异常",
+          guidance: game
+            ? `「${game.title}」的实时时长快照未能正常写入，退出前请留意时长保存状态。`
+            : "当前运行会话的时长快照未能正常写入，退出前请留意时长保存状态。",
+          details: normalizeApiError(payload?.message || payload, "快照写入失败").message
+        });
       }),
       bus.on("session:saveFailed", (failure) => {
         recordSaveFailure(failure);
@@ -346,6 +460,25 @@ export function App() {
           if (existing) {
             applyAuthoritativeGame({ ...existing, ...progress.task.result.metadata });
           }
+        }
+        const task = progress.task;
+        if (
+          task?.gameId &&
+          (task.status === "unmatched" || task.status === "failed" || task.status === "review") &&
+          useTaskStore.getState().consumeSingleImportMetadata(task.gameId)
+        ) {
+          const game = progress.game ?? useLibraryStore.getState().gamesById[task.gameId];
+          const title = game?.title || task.gameId;
+          const message =
+            task.status === "unmatched"
+              ? `未能自动匹配到《${title}》的资料。可修改标题关键词、粘贴 VNDB/Bangumi/月幕/Steam/DLsite 链接或 ID，或手动填写资料。`
+              : task.status === "failed"
+                ? `《${title}》自动匹配资料失败：${task.error?.message || "资料源请求失败，请检查网络或代理设置"}`
+                : `找到多条与《${title}》相近的候选资料，未自动覆盖本地数据，请手动确认。`;
+          useUiStore.getState().openMetadataPicker(task.gameId, task.status === "review", {
+            reason: task.status,
+            message
+          });
         }
       }),
       bus.on("metadata:queueError", (payload) => {
@@ -392,9 +525,27 @@ export function App() {
       bus.on("session:scalingFailed", showScalingFailure),
       bus.on("enhancement:progress", (progress) => updateEnhancementProgress(progress)),
       bus.on("window:fullscreenChanged", (next) => setIsFullscreen(next)),
+      bus.on("iso:releasePending", (payload) => {
+        if (!payload?.leaseId) return;
+        pushErrorNotice({
+          id: `iso-release-${payload.leaseId}`,
+          severity: "banner",
+          title: "虚拟光驱尚未卸载",
+          guidance: "ISO 镜像可能仍被文件管理器、安装程序或游戏占用，请关闭占用后点击重试卸载。",
+          details: normalizeApiError(payload.error || "虚拟光驱仍被占用").message,
+          actionLabel: "重试卸载虚拟光驱",
+          onRecover: async () => {
+            const rel = await api.integration.releaseIso(payload.leaseId);
+            if (!rel.released) {
+              throw new Error(rel.error || rel.reason || "虚拟光驱仍被占用");
+            }
+            showToast("已卸载虚拟光驱");
+          }
+        });
+      }),
       bus.on("updater:progress", (progress) => setUpdateProgress(progress)),
       bus.onNativeFileDrop((drop) => {
-        void processDroppedPathsRef.current(drop.paths);
+        routeDroppedPathsRef.current(drop.paths);
       })
     ];
 
@@ -568,7 +719,7 @@ export function App() {
             return typeof filePath === "string" && filePath.trim() ? filePath.trim() : "";
           })
           .filter(Boolean);
-        if (paths.length > 0) void processDroppedPaths(paths);
+        if (paths.length > 0) routeDroppedPaths(paths);
       }}
     >
       <DetailSheet />

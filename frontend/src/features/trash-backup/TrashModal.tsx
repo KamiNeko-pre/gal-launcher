@@ -41,12 +41,21 @@ export async function runPortableImportWithFeedback() {
     if (!res) return null;
     await useLibraryStore.getState().hydrate();
     const snapHint = res.preRestoreBackupPath ? `（恢复前已备份当前库至 ${res.preRestoreBackupPath}）` : "";
-    if (res.missing.length > 0) {
-      const targetGameId = res.missingGameIds?.[0];
+    if (res.missing.length > 0 || (res.missingGameIds?.length ?? 0) > 0) {
+      const missingGameIds = res.missingGameIds ?? [];
+      const targetGameId = missingGameIds[0];
+      const gamesById = useLibraryStore.getState().gamesById;
+      const missingGamesSummary = missingGameIds.map((id) => gamesById[id]?.title || id);
       pushErrorNotice({
+        severity: "modal",
         title: "备份已恢复，但部分图片文件缺失",
-        guidance: `已恢复 ${res.restored} 个文件，有 ${res.missing.length} 个文件未找到，可使用“更换封面/主视觉”重新补充封面。${snapHint}`,
-        details: res.missing.join("\n"),
+        guidance: `已恢复 ${res.restored} 个文件，有 ${res.missing.length} 个文件未找到${
+          missingGameIds.length > 0 ? `，涉及 ${missingGameIds.length} 部作品` : ""
+        }，可使用“更换封面/主视觉”重新补充封面。${snapHint}`,
+        details: [
+          ...res.missing,
+          ...(missingGamesSummary.length > 0 ? [`受影响作品：${missingGamesSummary.join("、")}`] : [])
+        ].join("\n"),
         actionLabel: targetGameId ? "补充缺失封面" : "重新选择备份",
         onRecover: () => {
           if (targetGameId) {
@@ -98,7 +107,7 @@ export async function runLegacyImportWithFeedback(filePath?: string) {
       details: normalized.message,
       actionLabel: isRunning ? "重试导入" : "重新选择文件",
       onRecover: async () => {
-        await runLegacyImportWithFeedback(filePath);
+        await runLegacyImportWithFeedback(isRunning ? filePath : undefined);
       }
     });
     return null;
@@ -150,8 +159,32 @@ export function TrashModal() {
   async function handleRestore(ids?: string[]) {
     setBusyId(ids?.[0] || "__all__");
     try {
-      const restored = await restoreGames(ids);
-      showToast(`已恢复 ${restored.length} 部游戏到书库`);
+      const result = await restoreGames(ids);
+      const hasIssues =
+        result.restored.length === 0 ||
+        result.conflicts.length > 0 ||
+        result.expired.length > 0 ||
+        result.unavailable.length > 0;
+      if (hasIssues) {
+        const titleById = new Map(entries.map((entry) => [entry.id, entry.game.title]));
+        const labelOf = (id: string) => titleById.get(id) || id;
+        const lines = [
+          ...result.conflicts.map((item) => `冲突（${labelOf(item.id)}）：${item.reason}`),
+          ...result.expired.map((item) => `已过期（${labelOf(item.id)}）：${item.reason}`),
+          ...result.unavailable.map((item) => `不可恢复（${labelOf(item.id)}）：${item.reason}`)
+        ];
+        pushErrorNotice({
+          severity: "modal",
+          title: result.restored.length === 0 ? "未能恢复所选游戏" : "恢复移除游戏部分未完成",
+          guidance:
+            result.restored.length === 0
+              ? "没有游戏被恢复到书库，请根据以下原因处理。"
+              : `已恢复 ${result.restored.length} 部游戏，另有 ${lines.length} 项未能恢复。`,
+          details: lines.join("\n") || "未找到可恢复的记录。"
+        });
+        return;
+      }
+      showToast(`已恢复 ${result.restored.length} 部游戏到书库`);
     } catch (error) {
       pushErrorNotice({
         title: "恢复移除游戏失败",

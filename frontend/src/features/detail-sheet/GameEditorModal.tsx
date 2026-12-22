@@ -134,6 +134,29 @@ export function GameEditorModal() {
     return () => window.removeEventListener("gal:request-editor-close", onBack);
   });
 
+  useEffect(() => {
+    if (!editingGameId) return;
+    const onNativeImageDrop = (event: Event) => {
+      const detail = (event as CustomEvent<{ target?: string; paths?: string[] }>).detail;
+      if (detail?.target !== "game-editor" || !Array.isArray(detail.paths) || detail.paths.length === 0) return;
+      const imageExtRe = /\.(png|jpe?g|webp|bmp|gif|ico|avif)$/i;
+      const validImage = detail.paths.find((p) => typeof p === "string" && imageExtRe.test(p.trim()));
+      if (!validImage) {
+        pushErrorNotice({
+          severity: "modal",
+          title: "拖入的文件不是受支持的图片",
+          guidance: "请拖入 PNG、JPG、JPEG、WebP、BMP、GIF、ICO 或 AVIF 格式的图片文件替换封面。",
+          details: detail.paths.join("\n")
+        });
+        return;
+      }
+      setDraft((cur) => (cur ? { ...cur, coverPath: validImage.trim() } : cur));
+      showToast("已暂存拖入的封面图片，点击保存生效");
+    };
+    window.addEventListener("gal:native-image-drop", onNativeImageDrop);
+    return () => window.removeEventListener("gal:native-image-drop", onNativeImageDrop);
+  }, [editingGameId, pushErrorNotice, showToast]);
+
   if (!editingGameId || !game || !draft) return null;
 
   function requestClose() {

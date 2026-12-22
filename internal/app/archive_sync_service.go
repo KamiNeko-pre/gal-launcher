@@ -657,6 +657,14 @@ func findSharedInstallDirGames(games []domain.Game, selfGameID, targetDir string
 	return titles
 }
 
+func (c *Container) startAutoBackupOnExit(game domain.Game) {
+	c.autoBackupWG.Add(1)
+	go func() {
+		defer c.autoBackupWG.Done()
+		c.runAutoBackupOnExit(game)
+	}()
+}
+
 // runAutoBackupOnExit creates a silent exit save backup and prunes unpinned snapshots beyond MaxBackupsPerGame.
 func (c *Container) runAutoBackupOnExit(game domain.Game) {
 	if len(game.SavePaths) == 0 {
@@ -664,11 +672,22 @@ func (c *Container) runAutoBackupOnExit(game domain.Game) {
 	}
 	repo, bErr := c.requireRepo()
 	if bErr != nil {
+		c.emitter.Emit("backup:autoFailed", map[string]any{
+			"gameId":  game.ID,
+			"message": "自动备份失败：无法访问游戏库（" + bErr.Message + "）",
+		})
 		return
 	}
 	ctx := context.Background()
 	cfg, err := repo.GetStoredCloudSyncSettings(ctx)
-	if err != nil || !cfg.AutoBackupOnExit {
+	if err != nil {
+		c.emitter.Emit("backup:autoFailed", map[string]any{
+			"gameId":  game.ID,
+			"message": "自动备份失败：读取自动备份与云同步设置失败（" + err.Error() + "）",
+		})
+		return
+	}
+	if !cfg.AutoBackupOnExit {
 		return
 	}
 
@@ -691,30 +710,37 @@ func (c *Container) runAutoBackupOnExit(game domain.Game) {
 			})
 		}
 	}
-	if cfg.Enabled && cfg.AutoSyncAfterBackup && cfg.Provider != "" {
-		var password string
-		if cfg.EncryptedPasswordB64 != "" {
-			dec, dErr := win32.UnprotectBase64(cfg.EncryptedPasswordB64)
-			if dErr != nil {
+	if cfg.Enabled && cfg.AutoSyncAfterBackup {
+		if strings.TrimSpace(cfg.Provider) == "" {
+			c.emitter.Emit("backup:autoSyncFailed", map[string]any{
+				"gameId":  game.ID,
+				"message": "自动云同步未执行：未配置同步目标（local 或 webdav）",
+			})
+		} else {
+			var password string
+			if cfg.EncryptedPasswordB64 != "" {
+				dec, dErr := win32.UnprotectBase64(cfg.EncryptedPasswordB64)
+				if dErr != nil {
+					c.emitter.Emit("backup:autoSyncFailed", map[string]any{
+						"gameId":  game.ID,
+						"message": "自动云同步失败：无法解密 WebDAV 密码，请在设置中重新保存",
+					})
+					return
+				}
+				password = dec
+			}
+			backend, bErr := buildSyncBackend(cfg.Provider, cfg.LocalFolderPath, cfg.WebDAVURL, cfg.WebDAVUsername, password)
+			if bErr != nil {
 				c.emitter.Emit("backup:autoSyncFailed", map[string]any{
 					"gameId":  game.ID,
-					"message": "自动云同步失败：无法解密 WebDAV 密码，请在设置中重新保存",
+					"message": "自动云同步失败：" + bErr.Error(),
 				})
-				return
+			} else if _, sErr := syncpkg.SyncGameBackupsForGame(ctx, backend, c.userDataDir, game, "push"); sErr != nil {
+				c.emitter.Emit("backup:autoSyncFailed", map[string]any{
+					"gameId":  game.ID,
+					"message": "自动云同步推送失败：" + sErr.Error(),
+				})
 			}
-			password = dec
-		}
-		backend, bErr := buildSyncBackend(cfg.Provider, cfg.LocalFolderPath, cfg.WebDAVURL, cfg.WebDAVUsername, password)
-		if bErr != nil {
-			c.emitter.Emit("backup:autoSyncFailed", map[string]any{
-				"gameId":  game.ID,
-				"message": "自动云同步失败：" + bErr.Error(),
-			})
-		} else if _, sErr := syncpkg.SyncGameBackupsForGame(ctx, backend, c.userDataDir, game, "push"); sErr != nil {
-			c.emitter.Emit("backup:autoSyncFailed", map[string]any{
-				"gameId":  game.ID,
-				"message": "自动云同步推送失败：" + sErr.Error(),
-			})
 		}
 	}
 	c.emitter.Emit("backup:autoCreated", map[string]any{

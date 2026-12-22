@@ -4,12 +4,48 @@ import { useUiStore } from "../../stores/uiStore";
 import { useLibraryStore } from "../../stores/libraryStore";
 
 export const scalingNoticeId = (sessionId: string) => `magpie-scaling-${sessionId}`;
+export const integrationWarningNoticeId = (sessionId: string) => `steam-integration-warning-${sessionId}`;
+export const presetWarningNoticeId = (sessionId: string) => `magpie-preset-${sessionId}`;
 
 export function showScalingFailure(status: MagpieSessionStatus) {
   const ui = useUiStore.getState();
   const api = getLauncherApi();
   const { gameId, sessionId, code } = status;
   const title = useLibraryStore.getState().gamesById[gameId]?.title || "当前游戏";
+  if (code === "integration_warning") {
+    ui.pushErrorNotice({
+      id: integrationWarningNoticeId(sessionId),
+      severity: "banner",
+      title: `「${title}」已启动，但增强工具联动出现异常`,
+      guidance: status.message || "请检查增强工具路径与联动配置，不影响继续游玩。",
+      details: status.message,
+      actions: [
+        {
+          label: "前往工具设置",
+          variant: "primary",
+          run: () => ui.setIsThemeOpen(true, "tools")
+        }
+      ]
+    });
+    return;
+  }
+  if (code === "preset_warning") {
+    ui.pushErrorNotice({
+      id: presetWarningNoticeId(sessionId),
+      severity: "banner",
+      title: `「${title}」超分画质预设应用异常`,
+      guidance: status.message || "预设未能写入，游戏将继续使用默认超分配置。",
+      details: status.message,
+      actions: [
+        {
+          label: "前往工具设置",
+          variant: "secondary",
+          run: () => ui.setIsThemeOpen(true, "tools")
+        }
+      ]
+    });
+    return;
+  }
   const selectPath = ["missing", "missing_file", "filename"].includes(code);
   const hints: Record<string, string> = {
     window_missing: "等主游戏窗口出现并取消最小化，再点「只重试超分」。",

@@ -165,6 +165,12 @@ func (m *Manager) FinishSession(ctx context.Context, sessionID string) error {
 	return err
 }
 
+// FinishSessionWithStatus finalizes sessionID and reports whether this call actually ran
+// persistence for an active session (false if the session was missing or already finishing).
+func (m *Manager) FinishSessionWithStatus(ctx context.Context, sessionID string) (bool, error) {
+	return m.finishSession(ctx, sessionID)
+}
+
 // finishSession reports started=false when the session is missing or another finish is in flight.
 func (m *Manager) finishSession(ctx context.Context, sessionID string) (bool, error) {
 	m.mu.Lock()

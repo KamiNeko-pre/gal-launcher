@@ -42,6 +42,11 @@ export interface ContextMenuState {
 
 export type SettingsSection = "appearance" | "tools" | "data";
 
+export interface MetadataPickerNotice {
+  reason: "unmatched" | "failed" | "review";
+  message: string;
+}
+
 export interface UiStoreState {
   activeTheme: ThemeId;
   isFullscreen: boolean;
@@ -70,6 +75,7 @@ export interface UiStoreState {
   editingGameId: string | null;
   metadataPickerGameId: string | null;
   isMetadataReviewMode: boolean;
+  metadataPickerNotice: MetadataPickerNotice | null;
   isImmersiveMenuOpen: boolean;
   settingsSection: SettingsSection | null;
   contextMenu: ContextMenuState | null;
@@ -107,7 +113,7 @@ export interface UiStoreState {
   setIsCoverPickerOpen: (open: boolean) => void;
   openEditor: (gameId: string) => void;
   closeEditor: () => void;
-  openMetadataPicker: (gameId: string, reviewMode?: boolean) => void;
+  openMetadataPicker: (gameId: string, reviewMode?: boolean, notice?: MetadataPickerNotice | null) => void;
   closeMetadataPicker: () => void;
   setIsImmersiveMenuOpen: (open: boolean) => void;
   openContextMenu: (gameId: string, x: number, y: number) => void;
@@ -168,6 +174,7 @@ const initialState = {
   editingGameId: null as string | null,
   metadataPickerGameId: null as string | null,
   isMetadataReviewMode: false,
+  metadataPickerNotice: null as MetadataPickerNotice | null,
   isImmersiveMenuOpen: false,
   settingsSection: null as UiStoreState["settingsSection"],
   contextMenu: null as ContextMenuState | null,
@@ -226,8 +233,9 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
   setIsCoverPickerOpen: (open) => set((s) => ({ isCoverPickerOpen: open, coverPickerGameId: open ? s.coverPickerGameId : null })),
   openEditor: (editingGameId) => set({ editingGameId }),
   closeEditor: () => set({ editingGameId: null }),
-  openMetadataPicker: (metadataPickerGameId, reviewMode = false) => set({ metadataPickerGameId, isMetadataReviewMode: reviewMode }),
-  closeMetadataPicker: () => set({ metadataPickerGameId: null, isMetadataReviewMode: false }),
+  openMetadataPicker: (metadataPickerGameId, reviewMode = false, notice = null) =>
+    set({ metadataPickerGameId, isMetadataReviewMode: reviewMode, metadataPickerNotice: notice ?? null }),
+  closeMetadataPicker: () => set({ metadataPickerGameId: null, isMetadataReviewMode: false, metadataPickerNotice: null }),
   setIsImmersiveMenuOpen: (isImmersiveMenuOpen) => set({ isImmersiveMenuOpen }),
   openContextMenu: (gameId, x, y) => set({ contextMenu: { gameId, x, y } }),
   closeContextMenu: () => set({ contextMenu: null }),
@@ -246,7 +254,10 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
       if (window.dispatchEvent(new Event("gal:request-editor-close", { cancelable: true }))) set({ editingGameId: null });
       return true;
     }
-    if (s.metadataPickerGameId) { set({ metadataPickerGameId: null, isMetadataReviewMode: false }); return true; }
+    if (s.metadataPickerGameId) {
+      set({ metadataPickerGameId: null, isMetadataReviewMode: false, metadataPickerNotice: null });
+      return true;
+    }
     if (s.isCoverPickerOpen) { set({ isCoverPickerOpen: false, coverPickerGameId: null }); return true; }
     if (s.isSteamImportOpen) { set({ isSteamImportOpen: false }); return true; }
     if (s.isImportMenuOpen) { set({ isImportMenuOpen: false }); return true; }

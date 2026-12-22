@@ -50,6 +50,9 @@ export function DiscoverModal() {
     const seq = ++feedSeqRef.current;
     setLoading(true);
     setError("");
+    setItems([]);
+    setHasMore(false);
+    setErroredCovers(new Set());
     try {
       const res = await getLauncherApi().metadata.fetchDiscoverFeed(req);
       if (seq !== feedSeqRef.current) return;
@@ -58,6 +61,9 @@ export function DiscoverModal() {
       setErroredCovers(new Set());
     } catch (err) {
       if (seq !== feedSeqRef.current) return;
+      setItems([]);
+      setHasMore(false);
+      setErroredCovers(new Set());
       setError(normalizeApiError(err, "加载发现列表失败").message);
     } finally {
       if (seq === feedSeqRef.current) {
@@ -209,7 +215,7 @@ export function DiscoverModal() {
         <div className="discover-grid">
           {loading && items.length === 0 ? (
             <p className="candidate-empty">正在加载 {source.toUpperCase()} 榜单…</p>
-          ) : items.length === 0 ? (
+          ) : error && items.length === 0 ? null : items.length === 0 ? (
             <p className="candidate-empty">暂无匹配的官方条目</p>
           ) : (
             items.map((item) => {

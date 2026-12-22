@@ -52,7 +52,8 @@ export function UpdateModal() {
     (Boolean(pendingUpdate) || (hasAvailableUpdate && !isIgnored));
 
   async function handleDownload() {
-    if (!latestRelease || updateBusy) return;
+    const targetRelease = useUiStore.getState().latestRelease;
+    if (!targetRelease || useUiStore.getState().updateBusy) return;
     const downloadFn = getLauncherApi().window.downloadUpdate;
     if (typeof downloadFn !== "function") return;
     setErrorMessage("");
@@ -63,7 +64,7 @@ export function UpdateModal() {
       message: "正在连接国内加速镜像下载更新包…"
     });
     try {
-      const result = await downloadFn(latestRelease);
+      const result = await downloadFn(targetRelease);
       setPendingUpdate(result);
       setUpdateProgress({
         stage: "ready",
@@ -78,6 +79,33 @@ export function UpdateModal() {
         showToast("已取消更新下载");
       } else {
         setErrorMessage(msg);
+        if (!useUiStore.getState().isUpdateModalOpen) {
+          useUiStore.getState().setUpdateProgress({
+            stage: "error",
+            message: msg
+          });
+          useUiStore.getState().pushErrorNotice({
+            id: "update-download-failed",
+            severity: "modal",
+            title: "更新下载失败",
+            guidance: "更新窗口已关闭，下载过程中出现错误。你可以重新打开更新窗口或重试下载。",
+            details: msg,
+            actions: [
+              {
+                label: "重试下载",
+                variant: "primary",
+                run: () => handleDownload()
+              },
+              {
+                label: "打开更新弹窗",
+                variant: "secondary",
+                run: () => {
+                  useUiStore.getState().setIsUpdateModalOpen(true);
+                }
+              }
+            ]
+          });
+        }
       }
     } finally {
       setUpdateBusy(false);
@@ -90,7 +118,15 @@ export function UpdateModal() {
     try {
       await cancelFn();
     } catch (err) {
-      console.debug("[updater] cancel download failed", err);
+      const msg = normalizeApiError(err, "取消更新下载失败").message;
+      useUiStore.getState().pushErrorNotice({
+        id: "update-cancel-failed",
+        severity: "modal",
+        title: "取消更新下载失败",
+        guidance: "下载可能仍在继续或已完成，请稍后重试。",
+        details: msg,
+        actions: [{ label: "重试取消", variant: "primary", run: () => handleCancelDownload() }]
+      });
     }
   }
 
@@ -122,6 +158,9 @@ export function UpdateModal() {
   async function handleIgnoreVersion() {
     if (!latestRelease?.tagName) return;
     const tag = latestRelease.tagName;
+    const prevIgnored = updateSettings.ignoredVersion;
+    const prevDismissed = updatePillDismissed;
+    const prevOpen = isOpen;
     setUpdateSettings({ ignoredVersion: tag });
     setUpdatePillDismissed(true);
     setIsOpen(false);
@@ -131,7 +170,18 @@ export function UpdateModal() {
       });
       showToast(`已忽略 ${tag}，后续新版本仍会提醒`);
     } catch (err) {
-      console.debug("[updater] save ignoredVersion failed", err);
+      setUpdateSettings({ ignoredVersion: prevIgnored });
+      setUpdatePillDismissed(prevDismissed);
+      setIsOpen(prevOpen);
+      const msg = normalizeApiError(err, "保存忽略版本失败").message;
+      useUiStore.getState().pushErrorNotice({
+        id: "update-ignore-failed",
+        severity: "modal",
+        title: "忽略此版本失败",
+        guidance: "未能保存忽略偏好，已恢复原更新提示状态，请重试。",
+        details: msg,
+        actions: [{ label: "重试忽略", variant: "primary", run: () => handleIgnoreVersion() }]
+      });
     }
   }
 

@@ -12,6 +12,7 @@ import { UpdateSettingsSection } from "./UpdateSettingsSection";
 import { CacheSettingsSection } from "./CacheSettingsSection";
 import { CloudSyncSettingsSection } from "./CloudSyncSettingsSection";
 import { EnhancementToolsSection } from "./EnhancementToolsSection";
+import { ProviderSettingsSection } from "./ProviderSettingsSection";
 
 const SETTINGS_TABS: readonly { id: SettingsSection; label: string }[] = [
   { id: "appearance", label: "外观与主题" },
@@ -47,12 +48,14 @@ export function SettingsModal() {
 
   const [activeTab, setActiveTab] = useState<SettingsSection>("appearance");
   const [cloudDirty, setCloudDirty] = useState(false);
+  const [providerDirty, setProviderDirty] = useState(false);
   const [pendingAction, setPendingAction] = useState<{ kind: "close" } | { kind: "tab"; tab: SettingsSection } | null>(null);
   const [legacyInfo, setLegacyInfo] = useState<LegacyLibraryDetection | null>(null);
 
   useEffect(() => {
     if (!isThemeOpen) {
       setCloudDirty(false);
+      setProviderDirty(false);
       setPendingAction(null);
       return;
     }
@@ -77,7 +80,7 @@ export function SettingsModal() {
     };
   }, [isThemeOpen, activeTab]);
 
-  const activeTabDirty = activeTab === "data" && cloudDirty;
+  const activeTabDirty = activeTab === "data" && (cloudDirty || providerDirty);
 
   useEffect(() => {
     if (!isThemeOpen) return;
@@ -91,6 +94,7 @@ export function SettingsModal() {
       if (pendingAction?.kind === "close") {
         setPendingAction(null);
         setCloudDirty(false);
+        setProviderDirty(false);
         setIsThemeOpen(false);
       } else {
         setPendingAction({ kind: "close" });
@@ -131,6 +135,7 @@ export function SettingsModal() {
     const action = pendingAction;
     setPendingAction(null);
     setCloudDirty(false);
+    setProviderDirty(false);
     if (action?.kind === "tab") {
       setActiveTab(action.tab);
     } else {
@@ -421,6 +426,7 @@ export function SettingsModal() {
               <CacheSettingsSection />
 
               <CloudSyncSettingsSection onDirtyChange={setCloudDirty} />
+              <ProviderSettingsSection onDirtyChange={setProviderDirty} />
 
               <div className="settings-shortcuts">
                 <span>游戏库管理</span>

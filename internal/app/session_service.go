@@ -124,7 +124,8 @@ func (s *SessionService) LaunchGame(gameId string, integrationSettings *domain.I
 	cleanupUncertainISO := func() {
 		if isoLeaseID != "" {
 			s.c.ISO.ClearUncertain(isoLeaseID)
-			_ = s.c.ISO.Release(isoLeaseID)
+			res := s.c.ISO.Release(isoLeaseID)
+			s.c.emitISOReleasePendingIfNeeded(isoLeaseID, res)
 		}
 	}
 
@@ -358,39 +359,14 @@ func (s *SessionService) LaunchGame(gameId string, integrationSettings *domain.I
 			}
 		}
 	} else if useMagpie && presetNeedsChange {
-		ops := s.adminOps()
-		probe := ops.inspect(magpiePath)
-		if probe.MagpiePID > 0 {
-			if probe.ActiveScaling {
-				appendIntegrationWarning(&integrationWarning, "Magpie 正在缩放其他窗口，暂无法重启加载新画质预设")
-			} else {
-				hasCustomClose := s.adminOpsOverride != nil && s.adminOpsOverride.closeWindow != nil
-				closeWait := 1200 * time.Millisecond
-				if hasCustomClose {
-					closeWait = 8 * time.Second
-				}
-				closeErr := ops.closeWindow(probe.MagpiePID, closeWait)
-				if closeErr != nil && !hasCustomClose {
-					// Tray-only `Magpie.exe -t` has no visible top-level window and ignores WM_CLOSE;
-					// terminate only the verified idle Magpie process so the new preset takes effect cleanly.
-					closeErr = win32.TerminateProcessByName(probe.MagpiePID, "Magpie.exe", 2*time.Second)
-				}
-				if closeErr != nil {
-					appendIntegrationWarning(&integrationWarning, "未能正常关闭旧版 Magpie 实例以加载新画质预设："+closeErr.Error())
-				} else {
-					// Write config.json ONLY after old Magpie exited so its shutdown cannot overwrite it,
-					// then restart Magpie before launching the game to preserve preset hot-reload ordering.
-					applyPreset()
-					if _, _, startErr := integration.EnsureMagpieRunning(magpiePath, nil, s.c.MagpieBridge); startErr != nil {
-						warmErr = startErr
-						useMagpie = false
-					} else {
-						magpieWarmed = true
-					}
-				}
-			}
-		} else {
-			applyPreset()
+		warmed, ok, wErr, warn := s.applyNonAdminMagpiePreset(magpiePath, applyPreset)
+		magpieWarmed = warmed
+		useMagpie = ok
+		if wErr != nil {
+			warmErr = wErr
+		}
+		if warn != "" {
+			appendIntegrationWarning(&integrationWarning, warn)
 		}
 	}
 
@@ -618,11 +594,67 @@ func (s *SessionService) startSteamObservationAsync(
 		}
 		var attachWarn string
 		s.maybeAutoAttachTextractor(baseCtx, []domain.ProcessIdentity{confirmed}, &attachWarn)
+		if attachWarn != "" {
+			s.c.emitter.Emit("session:scalingFailed", MagpieSessionStatus{
+				GameID:    game.ID,
+				SessionID: sessionID,
+				Code:      "integration_warning",
+				Message:   attachWarn,
+			})
+		}
 		if game.MagpieEnabled {
-			st := s.scaleSession(game.ID, sessionID, integrationSettings, true)
-			if st.Code != "scaled" && st.Code != "session_ended" {
+			magpiePath := strings.TrimSpace(integrationSettings.MagpiePath)
+			useMagpie := true
+			var warmErr error
+			if magpiePath == "" || !strings.EqualFold(filepath.Base(magpiePath), "Magpie.exe") {
+				useMagpie = false
+				warmErr = &integration.IntegrationError{Code: "missing", Message: "请先选择本机实际使用的 Magpie.exe。"}
+			} else if info, statErr := s.c.fsAdapter().Stat(magpiePath); errors.Is(statErr, os.ErrNotExist) || (statErr == nil && info.IsDir()) {
+				useMagpie = false
+				warmErr = &integration.IntegrationError{Code: "missing_file", Message: "原先配置的位置找不到 Magpie.exe：" + magpiePath}
+			}
+			magpieWarmed := false
+			if useMagpie && game.MagpiePresetID != "" {
+				var presetWarn string
+				var presetNeedsChange bool
+				if planRes, checkErr := integration.NeedsMagpiePresetApply(magpiePath, game.MagpiePresetID, nil, ""); checkErr != nil {
+					presetWarn = "Magpie 超分方案应用失败：" + checkErr.Error()
+				} else {
+					presetNeedsChange = planRes.Changed
+				}
+				if presetNeedsChange {
+					applyPreset := func() {
+						if _, presetErr := integration.ApplyMagpiePreset(magpiePath, game.MagpiePresetID, nil, ""); presetErr != nil {
+							appendIntegrationWarning(&presetWarn, "Magpie 超分方案应用失败："+presetErr.Error())
+						}
+					}
+					var pWarn string
+					magpieWarmed, useMagpie, warmErr, pWarn = s.applyNonAdminMagpiePreset(magpiePath, applyPreset)
+					if pWarn != "" {
+						appendIntegrationWarning(&presetWarn, pWarn)
+					}
+				}
+				if presetWarn != "" {
+					if _, live := s.c.Sessions.ScalingIdentities(game.ID, sessionID); live {
+						s.c.emitter.Emit("session:scalingFailed", MagpieSessionStatus{
+							GameID:    game.ID,
+							SessionID: sessionID,
+							Code:      "preset_warning",
+							Message:   presetWarn,
+						})
+					}
+				}
+			}
+			if warmErr != nil {
 				if _, live := s.c.Sessions.ScalingIdentities(game.ID, sessionID); live {
-					s.c.emitter.Emit("session:scalingFailed", st)
+					s.c.emitter.Emit("session:scalingFailed", magpieStatus(game.ID, sessionID, warmErr))
+				}
+			} else if useMagpie {
+				st := s.scaleSession(game.ID, sessionID, integrationSettings, !magpieWarmed)
+				if st.Code != "scaled" && st.Code != "session_ended" {
+					if _, live := s.c.Sessions.ScalingIdentities(game.ID, sessionID); live {
+						s.c.emitter.Emit("session:scalingFailed", st)
+					}
 				}
 			}
 		}
@@ -964,17 +996,59 @@ func (s *SessionService) ForceEndSession(sessionId string) error {
 	return s.c.Sessions.ForceEndSession(s.c.Context(), sessionId)
 }
 
-// RetrySessionSave retries finalizing an unpersisted session via SessionManager.FinishSession,
+func (s *SessionService) applyNonAdminMagpiePreset(magpiePath string, applyPreset func()) (magpieWarmed, useMagpie bool, warmErr error, warning string) {
+	useMagpie = true
+	ops := s.adminOps()
+	probe := ops.inspect(magpiePath)
+	if probe.MagpiePID > 0 {
+		if probe.ActiveScaling {
+			return false, true, nil, "Magpie 正在缩放其他窗口，暂无法重启加载新画质预设"
+		}
+		hasCustomClose := s.adminOpsOverride != nil && s.adminOpsOverride.closeWindow != nil
+		closeWait := 1200 * time.Millisecond
+		if hasCustomClose {
+			closeWait = 8 * time.Second
+		}
+		closeErr := ops.closeWindow(probe.MagpiePID, closeWait)
+		if closeErr != nil && !hasCustomClose {
+			// Tray-only `Magpie.exe -t` has no visible top-level window and ignores WM_CLOSE;
+			// terminate only the verified idle Magpie process so the new preset takes effect cleanly.
+			closeErr = win32.TerminateProcessByName(probe.MagpiePID, "Magpie.exe", 2*time.Second)
+		}
+		if closeErr != nil {
+			return false, true, nil, "未能正常关闭旧版 Magpie 实例以加载新画质预设：" + closeErr.Error()
+		}
+		// Write config.json ONLY after old Magpie exited so its shutdown cannot overwrite it,
+		// then restart Magpie before launching the game to preserve preset hot-reload ordering.
+		applyPreset()
+		if _, _, startErr := integration.EnsureMagpieRunning(magpiePath, nil, s.c.MagpieBridge); startErr != nil {
+			return false, false, startErr, ""
+		}
+		return true, true, nil, ""
+	}
+	applyPreset()
+	return false, true, nil, ""
+}
+
+// RetrySessionSave retries finalizing an unpersisted session via SessionManager.FinishSessionWithStatus,
 // preserving its original frozen completion timestamps, cleaning journal, releasing ISO, and emitting session:ended.
 func (s *SessionService) RetrySessionSave(sessionId string) (RetrySessionSaveResult, error) {
 	if _, bErr := s.c.requireRepo(); bErr != nil {
 		return RetrySessionSaveResult{OK: false}, bErr
 	}
-	if err := s.c.Sessions.FinishSession(s.c.Context(), sessionId); err != nil {
+	trimmed := strings.TrimSpace(sessionId)
+	if trimmed == "" {
+		return RetrySessionSaveResult{OK: false}, domain.NewError(domain.ErrValidation, "会话 ID 不能为空")
+	}
+	started, err := s.c.Sessions.FinishSessionWithStatus(s.c.Context(), trimmed)
+	if err != nil {
 		return RetrySessionSaveResult{OK: false}, err
 	}
+	if !started {
+		return RetrySessionSaveResult{OK: false}, domain.NewError(domain.ErrNotFound, "未找到待保存的活动会话或该会话正在保存中："+trimmed)
+	}
 	s.c.saveFailMu.Lock()
-	delete(s.c.failedSaves, sessionId)
+	delete(s.c.failedSaves, trimmed)
 	s.c.saveFailMu.Unlock()
 	return RetrySessionSaveResult{OK: true}, nil
 }

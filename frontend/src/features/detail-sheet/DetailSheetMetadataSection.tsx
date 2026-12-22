@@ -32,8 +32,8 @@ export function DetailSheetMetadataSection({
   const sourceLink = metadataSourceUrl(game.metadataSource, game.metadataSourceId);
 
   const displayedDescription = showOriginalDesc
-    ? game.descriptionOriginal || game.description
-    : game.descriptionZh || game.description;
+    ? game.descriptionOriginal || game.description || game.descriptionZh
+    : game.descriptionZh || game.description || game.descriptionOriginal;
 
   async function handleRetranslate() {
     setTranslating(true);
@@ -64,6 +64,11 @@ export function DetailSheetMetadataSection({
         details: normalized.message,
         actions: [
           { label: "重试翻译", variant: "primary", run: () => handleRetranslate() },
+          {
+            label: "检查翻译与资料源设置",
+            variant: "secondary",
+            run: () => useUiStore.getState().setIsThemeOpen(true, "data")
+          },
           { label: "手动编辑简介", variant: "secondary", run: () => openEditor(game.id) }
         ]
       });
@@ -127,11 +132,15 @@ export function DetailSheetMetadataSection({
         </div>
         {displayedDescription ? (
           <>
-            {(game.translationStatus === "failed" || game.translationStatus === "partial") && (
+            {(game.translationStatus === "failed" ||
+              game.translationStatus === "partial" ||
+              (!showOriginalDesc && !game.descriptionZh && !game.description && Boolean(game.descriptionOriginal))) && (
               <p className="sheet-hint">
-                {game.translationStatus === "failed"
-                  ? "翻译暂不可用，当前显示原文"
-                  : "翻译未完全完成，未成功部分保留原文"}
+                {game.translationStatus === "partial"
+                  ? "翻译未完全完成，未成功部分保留原文"
+                  : game.translationStatus === "failed"
+                    ? "翻译暂不可用，当前显示原文"
+                    : "暂无中文简介，当前显示原文，可点击「重新翻译」尝试翻译"}
               </p>
             )}
             <div style={{ display: "flex", gap: 10, marginTop: 6 }}>

@@ -298,7 +298,7 @@ func (c *BangumiClient) SearchLegacyItems(ctx context.Context, query string) ([]
 	}
 	out := c.Client.RequestJSON(ctx, http.MethodGet, reqURL, nil, domain.NetRequestOptions{TimeoutMs: 10000}, &resp)
 	if !out.OK() {
-		if out.HTTPStatus == http.StatusNotFound || out.Status == domain.NetStatusParseError {
+		if out.HTTPStatus == http.StatusNotFound {
 			return nil, netclient.Outcome{Status: domain.NetStatusNoMatch}
 		}
 		return nil, out

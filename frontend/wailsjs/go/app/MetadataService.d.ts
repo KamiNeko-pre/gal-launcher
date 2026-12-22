@@ -13,6 +13,8 @@ export function CancelMetadataQueue():Promise<domain.MetadataQueueSummary>;
 
 export function DeleteExtension(arg1:string):Promise<Array<extensions.Summary>>;
 
+export function DismissMetadataTask(arg1:string):Promise<domain.MetadataQueueSummary>;
+
 export function EnqueueMetadata(arg1:Array<string>):Promise<domain.MetadataQueueSummary>;
 
 export function EnsureTranslatorConfigured():Promise<void>;

@@ -22,7 +22,7 @@ type MetadataQueueState struct {
 
 // ResolveReviewPayload matches frontend MetadataServiceAPI.resolveMetadataReview.
 type ResolveReviewPayload struct {
-	Kind       string            `json:"kind"` // apply | unmatched
+	Kind       string            `json:"kind"` // apply | unmatched | dismiss
 	Metadata   *PickedLaunchFile `json:"metadata,omitempty"`
 	Confidence float64           `json:"confidence,omitempty"`
 }
@@ -46,8 +46,10 @@ type ApplyMetadataPatchRequest struct {
 
 // OpenBangumiResult matches frontend MetadataServiceAPI.openBangumi.
 type OpenBangumiResult struct {
-	Game domain.Game `json:"game"`
-	URL  string      `json:"url"`
+	Game    domain.Game `json:"game"`
+	URL     string      `json:"url"`
+	Matched bool        `json:"matched"`
+	Error   string      `json:"error,omitempty"`
 }
 
 // MetadataService exposes Wails bindings for metadata search, hydration, translation,
@@ -170,9 +172,24 @@ func (s *MetadataService) RetryMetadataFailures() ([]string, error) {
 		if _, err := s.c.MetaQueue.Resume(ctx); err != nil {
 			return nil, err
 		}
+		s.c.emitMetadataSummary(s.c.MetaQueue.Summary(), nil)
 		s.c.startMetadataQueueBackground()
 	}
 	return retried, nil
+}
+
+// DismissMetadataTask dismisses unmatched/failed terminal tasks (when gameId is empty)
+// or a single task matching gameId/taskId, emitting updated queue summary immediately.
+func (s *MetadataService) DismissMetadataTask(gameId string) (domain.MetadataQueueSummary, error) {
+	if _, bErr := s.c.requireRepo(); bErr != nil {
+		return domain.MetadataQueueSummary{}, bErr
+	}
+	sum, err := s.c.MetaQueue.DismissTask(s.c.Context(), strings.TrimSpace(gameId))
+	if err != nil {
+		return domain.MetadataQueueSummary{}, err
+	}
+	s.c.emitMetadataSummary(sum, nil)
+	return sum, nil
 }
 
 // ResolveMetadataReview applies a user-selected review candidate or marks the task unmatched,
@@ -221,6 +238,7 @@ func (s *MetadataService) ResolveMetadataReview(gameId string, result ResolveRev
 	if err != nil {
 		return ResolveReviewResponse{}, err
 	}
+	s.c.emitMetadataSummary(s.c.MetaQueue.Summary(), &task)
 	resp := ResolveReviewResponse{
 		ID:     task.ID,
 		Status: string(task.Status),
@@ -302,6 +320,17 @@ func (s *MetadataService) ApplyMetadataPatch(req ApplyMetadataPatchRequest) (dom
 	if !hydrated {
 		patch = pickedToPatch(*req.Patch, mode, req.Source, req.SourceID)
 	}
+	if mode == domain.PatchModeMetadataRebind {
+		// Clear residual review candidates without overwriting fields already set by HydrateCandidate.
+		if patch.MetadataReviewCandidates == nil {
+			emptyReview := []domain.MetadataCandidate{}
+			patch.MetadataReviewCandidates = &emptyReview
+		}
+		if patch.MetadataReviewQueuedAt == nil {
+			emptyQueued := ""
+			patch.MetadataReviewQueuedAt = &emptyQueued
+		}
+	}
 	if patch.CoverPath != nil {
 		archived, err := (&LibraryService{c: s.c}).archiveLocalImageIfPresent(*patch.CoverPath)
 		if err != nil {
@@ -316,7 +345,20 @@ func (s *MetadataService) ApplyMetadataPatch(req ApplyMetadataPatchRequest) (dom
 		}
 		patch.BackgroundPath = &archived
 	}
-	return repo.PatchGame(ctx, req.GameID, patch)
+	updated, err := repo.PatchGame(ctx, req.GameID, patch)
+	if err != nil {
+		return domain.Game{}, err
+	}
+	if mode == domain.PatchModeMetadataRebind && s.c.MetaQueue != nil {
+		changed, sum, qErr := s.c.MetaQueue.MarkCompletedForGame(ctx, req.GameID)
+		if qErr != nil {
+			return updated, qErr
+		}
+		if changed > 0 {
+			s.c.emitMetadataSummary(sum, nil)
+		}
+	}
+	return updated, nil
 }
 
 // RetranslateDescription retranslates a game's original description without wiping bgmScore or manual fields.
@@ -334,7 +376,7 @@ func (s *MetadataService) RetranslateDescription(gameId string) (domain.Game, er
 	if err != nil {
 		return domain.Game{}, err
 	}
-	patch, err := s.c.Metadata.RefreshTranslation(ctx, game, prefs.MetadataProviders)
+	patch, transOut, err := s.c.Metadata.RefreshTranslationWithOutcome(ctx, game, prefs.MetadataProviders)
 	if err != nil {
 		return domain.Game{}, err
 	}
@@ -346,7 +388,11 @@ func (s *MetadataService) RetranslateDescription(gameId string) (domain.Game, er
 		return domain.Game{}, err
 	}
 	if updated.TranslationStatus == domain.TranslationFailed {
-		return updated, domain.WrapError(domain.ErrNetwork, "translation_failed", "简介翻译失败：翻译服务请求失败或超时，原有译文已保留，请检查网络/代理或 AI 翻译配置后重试", "", nil)
+		msg := "简介翻译失败：翻译服务请求失败或超时，原有译文已保留，请检查网络/代理或 AI 翻译配置后重试"
+		if reason := strings.TrimSpace(transOut.ErrMessage); reason != "" {
+			msg = fmt.Sprintf("简介翻译失败：%s（原有译文已保留）", reason)
+		}
+		return updated, domain.WrapError(domain.ErrNetwork, "translation_failed", msg, "", nil)
 	}
 	return updated, nil
 }
@@ -397,23 +443,47 @@ func (s *MetadataService) OpenBangumi(gameId string) (OpenBangumiResult, error) 
 	if err != nil {
 		return OpenBangumiResult{}, err
 	}
+	lookupErrMsg := ""
 	if game.BgmID == nil || *game.BgmID <= 0 {
 		prefs, pErr := repo.GetMachinePreferences(ctx)
-		if pErr == nil && domain.CanProviderServe(prefs.MetadataProviders, "bangumi", domain.CapabilityRating) {
-			patch, _ := s.c.Metadata.Bangumi.LookupRating(ctx, game, prefs.MetadataProviders, time.Now())
-			if updated, uErr := repo.PatchGame(ctx, gameId, patch); uErr == nil {
-				game = updated
+		if pErr != nil {
+			return OpenBangumiResult{}, pErr
+		}
+		if domain.CanProviderServe(prefs.MetadataProviders, "bangumi", domain.CapabilityRating) {
+			patch, out := s.c.Metadata.Bangumi.LookupRating(ctx, game, prefs.MetadataProviders, time.Now())
+			if out.Status == domain.NetStatusCancelled {
+				return OpenBangumiResult{}, domain.WrapError(domain.ErrCancelled, "cancelled", "Bangumi 条目查询已取消", "", out.Err)
 			}
+			updated, uErr := repo.PatchGame(ctx, gameId, patch)
+			if uErr != nil {
+				return OpenBangumiResult{}, uErr
+			}
+			game = updated
+			if !out.OK() && out.Status != domain.NetStatusNoMatch {
+				if out.Status == domain.NetStatusRateLimited || out.HTTPStatus == 429 {
+					return OpenBangumiResult{Game: game, URL: "https://bgm.tv", Matched: false, Error: "请求过于频繁（HTTP 429 限流）"}, domain.WrapError(domain.ErrRateLimited, "rate_limited", "Bangumi 条目查询失败：请求过于频繁（HTTP 429 限流），请稍后重试", "", out.Err)
+				}
+				if out.Status == domain.NetStatusParseError {
+					return OpenBangumiResult{Game: game, URL: "https://bgm.tv", Matched: false, Error: "响应解析失败"}, domain.WrapError(domain.ErrParseError, "parse_error", "Bangumi 条目查询失败：响应数据解析失败", "", out.Err)
+				}
+				return OpenBangumiResult{Game: game, URL: "https://bgm.tv", Matched: false, Error: "网络请求失败或超时"}, domain.WrapError(domain.ErrNetwork, "network_error", "Bangumi 条目查询失败：网络请求失败或超时，请检查网络/代理后重试", "", out.Err)
+			}
+			if out.Status == domain.NetStatusNoMatch {
+				lookupErrMsg = "未找到对应的 Bangumi 条目"
+			}
+		} else {
+			lookupErrMsg = "Bangumi 评分来源已关闭，无法自动匹配条目"
 		}
 	}
+	matched := game.BgmID != nil && *game.BgmID > 0
 	url := "https://bgm.tv"
-	if game.BgmID != nil && *game.BgmID > 0 {
+	if matched {
 		url = fmt.Sprintf("https://bgm.tv/subject/%d", *game.BgmID)
 	}
 	if wCtx := s.c.wailsContext(); wCtx != nil {
 		wailsruntime.BrowserOpenURL(wCtx, url)
 	}
-	return OpenBangumiResult{Game: game, URL: url}, nil
+	return OpenBangumiResult{Game: game, URL: url, Matched: matched, Error: lookupErrMsg}, nil
 }
 
 // RescanLocalMetadata refreshes local folder/executable metadata using PatchModeMetadataRebind.

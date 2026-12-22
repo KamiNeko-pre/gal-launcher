@@ -83,6 +83,7 @@ export function createWailsLauncherApi(goRoot: RawGoRoot): LauncherAPI {
       getActiveSessions: () => call("SessionService", "GetActiveSessions"),
       retryMagpieScaling: (gameId, sessionId) => call("SessionService", "RetryMagpieScaling", gameId, sessionId),
       retrySessionSave: (sessionId) => call("SessionService", "RetrySessionSave", sessionId),
+      forceEndSession: (sessionId) => call("SessionService", "ForceEndSession", sessionId),
       applyPlayTimeAdjustment: (payload) => call("SessionService", "ApplyPlayTimeAdjustment", payload),
       getPlayStats: (year) => call("SessionService", "GetPlayStats", year),
       addManualPlaySession: (req) => call("SessionService", "AddManualPlaySession", req)
@@ -111,6 +112,7 @@ export function createWailsLauncherApi(goRoot: RawGoRoot): LauncherAPI {
       cancelMetadataQueue: () => call("MetadataService", "CancelMetadataQueue"),
       resumeMetadataQueue: () => call("MetadataService", "ResumeMetadataQueue"),
       retryMetadataFailures: () => call("MetadataService", "RetryMetadataFailures"),
+      dismissMetadataTask: (gameId) => call("MetadataService", "DismissMetadataTask", gameId ?? ""),
       resolveMetadataReview: (gameId, result) => call("MetadataService", "ResolveMetadataReview", gameId, result),
       searchMetadataCandidates: (gameId, keyword) => call("MetadataService", "SearchMetadataCandidates", gameId, keyword ?? ""),
       applyMetadataPatch: (request) => call("MetadataService", "ApplyMetadataPatch", request),

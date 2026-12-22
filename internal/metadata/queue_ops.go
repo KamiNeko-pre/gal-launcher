@@ -158,14 +158,14 @@ func (q *Queue) RetryFailed(ctx context.Context, taskIDs []string) ([]string, er
 	return retried, nil
 }
 
-// ResolveReview resolves a task in "review" status as either "apply" or "unmatched".
+// ResolveReview resolves a task in "review" status as "apply", "unmatched", or "dismiss".
 func (q *Queue) ResolveReview(
 	ctx context.Context,
 	taskID string,
 	result domain.BulkMetadataEnrichmentResult,
 ) (domain.MetadataQueueTask, error) {
-	if result.Kind != "apply" && result.Kind != "unmatched" {
-		return domain.MetadataQueueTask{}, domain.NewError(domain.ErrValidation, "review must be resolved as apply or unmatched")
+	if result.Kind != "apply" && result.Kind != "unmatched" && result.Kind != "dismiss" {
+		return domain.MetadataQueueTask{}, domain.NewError(domain.ErrValidation, "review must be resolved as apply, unmatched, or dismiss")
 	}
 
 	q.mu.Lock()
@@ -176,7 +176,16 @@ func (q *Queue) ResolveReview(
 			break
 		}
 	}
-	if idx < 0 || q.tasks[idx].Status != domain.QueueStatusReview {
+	if idx < 0 {
+		q.mu.Unlock()
+		return domain.MetadataQueueTask{}, domain.NewError(domain.ErrValidation, "metadata queue item is not in review")
+	}
+	if q.tasks[idx].Status != domain.QueueStatusReview {
+		if result.Kind == "dismiss" && q.tasks[idx].Status == domain.QueueStatusAutoCompleted {
+			taskCopy := q.tasks[idx]
+			q.mu.Unlock()
+			return taskCopy, nil
+		}
 		q.mu.Unlock()
 		return domain.MetadataQueueTask{}, domain.NewError(domain.ErrValidation, "metadata queue item is not in review")
 	}
@@ -191,7 +200,7 @@ func (q *Queue) ResolveReview(
 		if _, err := q.store.PatchGame(ctx, gameID, patch); err != nil {
 			return domain.MetadataQueueTask{}, err
 		}
-	} else if result.Kind == "unmatched" {
+	} else if result.Kind == "unmatched" || result.Kind == "dismiss" {
 		emptyReview := []domain.MetadataCandidate{}
 		emptyQueued := ""
 		_, err := q.store.PatchGame(ctx, gameID, domain.GamePatch{
@@ -207,7 +216,7 @@ func (q *Queue) ResolveReview(
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	t := &q.tasks[idx]
-	if result.Kind == "apply" {
+	if result.Kind == "apply" || result.Kind == "dismiss" {
 		t.Status = domain.QueueStatusAutoCompleted
 	} else {
 		t.Status = domain.QueueStatusUnmatched

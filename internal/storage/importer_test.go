@@ -267,3 +267,51 @@ func TestPortableBackupSameFilenameSHA256NoCollision(t *testing.T) {
 		t.Fatalf("expected ..cover.jpg to import cleanly without false traversal rejection")
 	}
 }
+
+func TestLegacyImporterRejectsEmptyAndUnrelatedJSON(t *testing.T) {
+	ctx := context.Background()
+	repo := openTestRepo(t)
+
+	// 1. Empty directory
+	emptyDir := t.TempDir()
+	if _, err := repo.ImportLegacyUserData(ctx, emptyDir); err == nil {
+		t.Fatal("expected empty directory to return ErrValidation")
+	} else if code, ok := domain.ErrorCodeOf(err); !ok || code != domain.ErrValidation {
+		t.Fatalf("expected ErrValidation for empty dir, got %v", err)
+	}
+
+	// 2. Directory containing only an unrelated JSON config file
+	unrelatedDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(unrelatedDir, "config.json"), []byte(`{"theme":"dark","lang":"zh"}`), 0o644)
+	if _, err := repo.ImportLegacyUserData(ctx, unrelatedDir); err == nil {
+		t.Fatal("expected directory with unrelated JSON to return ErrValidation")
+	} else if code, ok := domain.ErrorCodeOf(err); !ok || code != domain.ErrValidation {
+		t.Fatalf("expected ErrValidation for unrelated JSON dir, got %v", err)
+	}
+
+	// 3. Wrong file path passed directly instead of a userData directory
+	wrongFile := filepath.Join(t.TempDir(), "random.json")
+	_ = os.WriteFile(wrongFile, []byte(`{"foo":"bar"}`), 0o644)
+	if _, err := repo.ImportLegacyUserData(ctx, wrongFile); err == nil {
+		t.Fatal("expected unrelated file path to return ErrValidation")
+	} else if code, ok := domain.ErrorCodeOf(err); !ok || code != domain.ErrValidation {
+		t.Fatalf("expected ErrValidation for unrelated file path, got %v", err)
+	}
+
+	// 4. library/games.json with unrelated JSON shape
+	badShapeDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(badShapeDir, "library"), 0o755)
+	_ = os.WriteFile(filepath.Join(badShapeDir, "library", "games.json"), []byte(`{"hello":"world"}`), 0o644)
+	if _, err := repo.ImportLegacyUserData(ctx, badShapeDir); err == nil {
+		t.Fatal("expected invalid library/games.json shape to fail")
+	}
+
+	// 5. Counterexample: valid empty legacy games.json (explicit games array) still succeeds.
+	validEmptyDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(validEmptyDir, "library"), 0o755)
+	_ = os.WriteFile(filepath.Join(validEmptyDir, "library", "games.json"), []byte(`{"version":3,"games":[]}`), 0o644)
+	rep, err := repo.ImportLegacyUserData(ctx, validEmptyDir)
+	if err != nil || rep.GamesImported != 0 || !rep.ParityVerified {
+		t.Fatalf("expected valid legacy games.json with empty array to succeed, got rep=%+v err=%v", rep, err)
+	}
+}

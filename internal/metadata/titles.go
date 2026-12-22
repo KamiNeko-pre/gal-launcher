@@ -282,16 +282,36 @@ var genericSearchTerms = map[string]struct{}{
 	"新建文件夹": {}, "汉化": {}, "汉化补丁": {}, "补丁": {}, "patch": {}, "crack": {},
 	"setup": {}, "start": {}, "launcher": {}, "launch": {}, "boot": {}, "config": {},
 	"update": {}, "siglusengine": {}, "siglusengine chs": {}, "siglusengine cn": {}, "data": {},
+	"游戏": {}, "启动": {}, "起動": {}, "啟動": {}, "安装": {}, "设置": {}, "设定": {}, "設定": {}, "配置": {}, "本体": {},
+	"更新": {}, "升级": {}, "说明": {}, "攻略": {}, "存档": {}, "工具": {},
+}
+
+var normalizedGenericSearchTerms map[string]struct{}
+
+func init() {
+	normalizedGenericSearchTerms = make(map[string]struct{}, len(genericSearchTerms))
+	for term := range genericSearchTerms {
+		if norm := NormalizeSearchText(term); norm != "" {
+			normalizedGenericSearchTerms[norm] = struct{}{}
+		}
+	}
 }
 
 // IsGenericSearchText reports whether value is too generic or short to search.
+// Valid 2-character CJK titles (e.g., "月姬", "沙耶") are allowed while generic
+// 2-character utility words (e.g., "游戏", "启动", "补丁") are rejected.
 func IsGenericSearchText(value string) bool {
 	text := NormalizeSearchText(value)
-	if text == "" || len([]rune(text)) < 3 {
+	if text == "" {
 		return true
 	}
-	_, ok := genericSearchTerms[text]
-	return ok
+	if _, ok := normalizedGenericSearchTerms[text]; ok {
+		return true
+	}
+	if len([]rune(text)) < 3 {
+		return !isValidShortCJKQuery(text)
+	}
+	return false
 }
 
 const (

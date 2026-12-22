@@ -282,7 +282,7 @@ func replaceGameBookshelvesTx(tx *sql.Tx, gameID string, shelfIDs []string) erro
 		var exists int
 		if err := tx.QueryRow(`SELECT 1 FROM bookshelves WHERE id = ?`, shelfID).Scan(&exists); err != nil {
 			if err == sql.ErrNoRows {
-				continue
+				return domain.NewError(domain.ErrNotFound, "找不到书架："+shelfID)
 			}
 			return domain.WrapError(domain.ErrIO, "check-shelf", "校验书架存在性失败", "", err)
 		}

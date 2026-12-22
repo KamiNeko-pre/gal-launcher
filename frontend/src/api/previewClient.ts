@@ -243,6 +243,7 @@ export function createPreviewLauncherApi(initialGames: Game[] = []): LauncherAPI
       getActiveSessions: async () => [],
       retryMagpieScaling: async (gameId, sessionId) => ({ gameId, sessionId, code: "session_ended", message: "预览模式没有运行中的游戏。" }),
       retrySessionSave: async () => ({ ok: true }),
+      forceEndSession: async () => undefined,
       applyPlayTimeAdjustment: async ({ gameId }) => ({
         ok: false,
         reason: "preview",
@@ -337,7 +338,8 @@ export function createPreviewLauncherApi(initialGames: Game[] = []): LauncherAPI
       cancelMetadataQueue: async () => emptyQueueSummary,
       resumeMetadataQueue: async () => emptyQueueSummary,
       retryMetadataFailures: async () => [],
-      resolveMetadataReview: async (gameId) => ({ id: gameId, status: "unmatched" }),
+      dismissMetadataTask: async () => emptyQueueSummary,
+      resolveMetadataReview: async (gameId, result) => ({ id: gameId, status: result.kind === "dismiss" ? "dismissed" : "unmatched", game: games.get(gameId) }),
       searchMetadataCandidates: async () => [],
       applyMetadataPatch: async ({ gameId }) => {
         const game = games.get(gameId);
@@ -357,7 +359,7 @@ export function createPreviewLauncherApi(initialGames: Game[] = []): LauncherAPI
       openBangumi: async (gameId) => {
         const game = games.get(gameId);
         if (!game) throw new ApiError("游戏不存在", { code: "NOT_FOUND" });
-        return { game, url: "" };
+        return { game, url: "", matched: false, error: "当前预览环境未连接 Bangumi 在线服务" };
       },
       rescanLocalMetadata: async (gameId) => {
         const game = games.get(gameId);

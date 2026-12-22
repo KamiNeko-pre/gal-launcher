@@ -4,7 +4,12 @@ import { getLauncherApi, normalizeApiError } from "../../api/client";
 import { getLauncherEventBus } from "../../api/events";
 import { classifyFault } from "../../components/faultDiagnostics";
 import { formatSearchFailureSummary } from "../../domain/gameUtils";
-import { extractDroppedImagePath, hasExternalDropPayload } from "../../domain/imageDrop";
+import {
+  extractDroppedImagePath,
+  hasExternalDropPayload,
+  pickSupportedImagePath,
+  UNSUPPORTED_IMAGE_DROP_MESSAGE
+} from "../../domain/imageDrop";
 import { thumbMediaUrl } from "../../domain/mediaUrl";
 import { isGameNsfw } from "../../domain/nsfw";
 import type { CoverCandidate } from "../../domain/types";
@@ -77,6 +82,7 @@ export function CoverPickerModal() {
   const safetyTimerRef = useRef<number | null>(null);
   const searchInFlightRef = useRef(false);
   const activeContextRef = useRef<{ isOpen: boolean; gameId: string | null }>({ isOpen: false, gameId: null });
+  const applyImageRef = useRef<(imagePath: string) => Promise<void>>(async () => {});
   activeContextRef.current = { isOpen, gameId };
 
   const clearSafetyTimer = useCallback(() => {
@@ -201,6 +207,25 @@ export function CoverPickerModal() {
     return () => window.clearInterval(timer);
   }, [busy]);
 
+  useEffect(() => {
+    if (!isOpen || !gameId) return;
+    const onNativeImageDrop = (event: Event) => {
+      const detail = (event as CustomEvent<{ target?: string; paths?: string[] }>).detail;
+      if (!detail || detail.target !== "cover-picker") return;
+      const paths = Array.isArray(detail.paths) ? detail.paths : [];
+      const matched = pickSupportedImagePath(paths);
+      if (matched) {
+        setDropWarning("");
+        void applyImageRef.current(matched);
+      } else if (paths.length > 0) {
+        setDropWarning(UNSUPPORTED_IMAGE_DROP_MESSAGE);
+        showToast(UNSUPPORTED_IMAGE_DROP_MESSAGE);
+      }
+    };
+    window.addEventListener("gal:native-image-drop", onNativeImageDrop);
+    return () => window.removeEventListener("gal:native-image-drop", onNativeImageDrop);
+  }, [isOpen, gameId, showToast]);
+
   if (!isOpen || !gameId || !game) return null;
 
   const broken = candidates.filter((c) => !c.path || failed.has(c.id)).length;
@@ -304,6 +329,8 @@ export function CoverPickerModal() {
     }
   }
 
+  applyImageRef.current = applyImage;
+
   async function handleLocalPick() {
     setPicking(true);
     try {
@@ -353,9 +380,8 @@ export function CoverPickerModal() {
           setDropWarning("");
           void applyImage(dropped);
         } else if (hasExternalDropPayload(e.dataTransfer)) {
-          const msg = "未识别到可用图片：请拖入本地 PNG、JPG、WebP、BMP、GIF、ICO 或 AVIF 图片文件。";
-          setDropWarning(msg);
-          showToast(msg);
+          setDropWarning(UNSUPPORTED_IMAGE_DROP_MESSAGE);
+          showToast(UNSUPPORTED_IMAGE_DROP_MESSAGE);
         }
       }}
     >
@@ -398,6 +424,18 @@ export function CoverPickerModal() {
               >
                 <Search size={16} />
                 重新搜索
+              </button>
+            )}
+            {(allSourcesFailed || allSourcesDisabled) && (
+              <button
+                type="button"
+                className="soft-button"
+                onClick={() => {
+                  handleClose();
+                  useUiStore.getState().setIsThemeOpen(true, "data");
+                }}
+              >
+                检查图源与代理设置
               </button>
             )}
             <button type="button" className="soft-button" disabled={picking} onClick={() => void handleLocalPick()}>

@@ -10,6 +10,7 @@ export function ImportMethodModal({
   scanDepth = DEFAULT_SCAN_DEPTH,
   onScanDepthChange,
   reviewTasks,
+  unmatchedTasks = [],
   failedTasks,
   onClose,
   onPickSingleFile,
@@ -19,6 +20,7 @@ export function ImportMethodModal({
   onOpenSteamImport,
   onCreateWishlistGame,
   onOpenReview,
+  onOpenUnmatched,
   onRetryFailures
 }: {
   isOpen: boolean;
@@ -27,6 +29,7 @@ export function ImportMethodModal({
   scanDepth?: number;
   onScanDepthChange?: (depth: number) => void;
   reviewTasks: MetadataQueueTask[];
+  unmatchedTasks?: MetadataQueueTask[];
   failedTasks: MetadataQueueTask[];
   onClose: () => void;
   onPickSingleFile: () => void;
@@ -36,6 +39,7 @@ export function ImportMethodModal({
   onOpenSteamImport?: () => void;
   onCreateWishlistGame: (title: string, searchAfterCreate: boolean) => Promise<void> | void;
   onOpenReview: (gameId: string) => void;
+  onOpenUnmatched?: (gameId: string) => void;
   onRetryFailures: () => void;
 }) {
   const [wishlistOpen, setWishlistOpen] = useState(false);
@@ -161,6 +165,15 @@ export function ImportMethodModal({
             {reviewTasks.length > 0 && (
               <button type="button" className="soft-button" onClick={() => onOpenReview(reviewTasks[0].gameId)}>
                 确认待匹配资料 ({reviewTasks.length})
+              </button>
+            )}
+            {unmatchedTasks.length > 0 && (
+              <button
+                type="button"
+                className="soft-button"
+                onClick={() => (onOpenUnmatched ? onOpenUnmatched(unmatchedTasks[0].gameId) : onOpenReview(unmatchedTasks[0].gameId))}
+              >
+                未匹配待手动搜索 ({unmatchedTasks.length})
               </button>
             )}
             {failedTasks.length > 0 && (

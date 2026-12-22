@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,11 +24,32 @@ type CoverService struct {
 	searchCancel context.CancelFunc
 }
 
+// ArchiveRemoteCoverFailure describes a single game cover/background URL that failed archival.
+type ArchiveRemoteCoverFailure struct {
+	GameID    string `json:"gameId,omitempty"`
+	GameTitle string `json:"gameTitle,omitempty"`
+	Field     string `json:"field,omitempty"` // "cover" | "background"
+	URL       string `json:"url"`
+	Reason    string `json:"reason"`
+}
+
 // ArchiveRemoteCoversResult summarizes a batch archival of remote cover/background URLs.
 type ArchiveRemoteCoversResult struct {
-	Archived     int `json:"archived"`
-	Failed       int `json:"failed"`
-	UpdatedGames int `json:"updatedGames"`
+	Archived     int                         `json:"archived"`
+	Failed       int                         `json:"failed"`
+	UpdatedGames int                         `json:"updatedGames"`
+	Failures     []ArchiveRemoteCoverFailure `json:"failures,omitempty"`
+}
+
+func formatFailureReason(err error) string {
+	if err == nil {
+		return "未知错误"
+	}
+	var de *domain.DomainError
+	if errors.As(err, &de) && de != nil && strings.TrimSpace(de.Message) != "" {
+		return de.Message
+	}
+	return err.Error()
 }
 
 func isRemoteHTTPURL(raw string) bool {
@@ -69,6 +91,7 @@ func (s *CoverService) ArchiveRemoteCovers() (ArchiveRemoteCoversResult, error) 
 	}
 
 	resolved := make(map[string]string, len(uniqueURLs))
+	failedReasons := make(map[string]string)
 	var result ArchiveRemoteCoversResult
 	if len(uniqueURLs) > 0 {
 		workers := 6
@@ -91,12 +114,13 @@ func (s *CoverService) ArchiveRemoteCovers() (ArchiveRemoteCoversResult, error) 
 					if ctx.Err() != nil {
 						return
 					}
-					local, ok := libSvc.archiveRemoteImage(ctx, u)
+					local, aErr := libSvc.archiveRemoteImage(ctx, u)
 					mu.Lock()
-					if ok {
+					if aErr == nil {
 						resolved[u] = local
 						result.Archived++
 					} else {
+						failedReasons[u] = formatFailureReason(aErr)
 						result.Failed++
 					}
 					mu.Unlock()
@@ -112,15 +136,33 @@ func (s *CoverService) ArchiveRemoteCovers() (ArchiveRemoteCoversResult, error) 
 		}
 		var patch domain.GamePatch
 		changed := false
-		if local, ok := resolved[strings.TrimSpace(g.CoverPath)]; ok {
+		coverURL := strings.TrimSpace(g.CoverPath)
+		if local, ok := resolved[coverURL]; ok {
 			p := local
 			patch.CoverPath = &p
 			changed = true
+		} else if reason, failed := failedReasons[coverURL]; failed {
+			result.Failures = append(result.Failures, ArchiveRemoteCoverFailure{
+				GameID:    g.ID,
+				GameTitle: g.Title,
+				Field:     "cover",
+				URL:       coverURL,
+				Reason:    reason,
+			})
 		}
-		if local, ok := resolved[strings.TrimSpace(g.BackgroundPath)]; ok {
+		bgURL := strings.TrimSpace(g.BackgroundPath)
+		if local, ok := resolved[bgURL]; ok {
 			p := local
 			patch.BackgroundPath = &p
 			changed = true
+		} else if reason, failed := failedReasons[bgURL]; failed {
+			result.Failures = append(result.Failures, ArchiveRemoteCoverFailure{
+				GameID:    g.ID,
+				GameTitle: g.Title,
+				Field:     "background",
+				URL:       bgURL,
+				Reason:    reason,
+			})
 		}
 		if !changed {
 			continue
@@ -223,23 +265,31 @@ func (s *CoverService) ApplyCover(gameId, imagePath string) (domain.Game, error)
 		return domain.Game{}, domain.NewError(domain.ErrValidation, "请选择有效的封面图片")
 	}
 	lower := strings.ToLower(trimmed)
-	if !strings.HasPrefix(lower, "http://") &&
-		!strings.HasPrefix(lower, "https://") &&
-		!strings.HasPrefix(lower, "data:") &&
-		!strings.HasPrefix(lower, "blob:") &&
-		!strings.HasPrefix(lower, "sha256:") {
-		if st, statErr := os.Stat(trimmed); statErr != nil {
-			if errors.Is(statErr, os.ErrNotExist) {
-				return domain.Game{}, domain.NewError(domain.ErrNotFound, "找不到所选封面图片文件："+trimmed)
-			}
-			return domain.Game{}, domain.WrapError(domain.ErrIO, "stat-cover", "无法访问所选封面图片", trimmed, statErr)
-		} else if st.IsDir() {
-			return domain.Game{}, domain.NewError(domain.ErrPathInvalid, "封面路径不能是文件夹："+trimmed)
+	libSvc := &LibraryService{c: s.c}
+	var archived string
+	var err error
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		archived, err = libSvc.archiveRemoteImage(s.c.Context(), trimmed)
+		if err != nil {
+			return domain.Game{}, err
 		}
-	}
-	archived, err := (&LibraryService{c: s.c}).archiveLocalImageIfPresent(trimmed)
-	if err != nil {
-		return domain.Game{}, err
+	} else {
+		if !strings.HasPrefix(lower, "data:") &&
+			!strings.HasPrefix(lower, "blob:") &&
+			!strings.HasPrefix(lower, "sha256:") {
+			if st, statErr := os.Stat(trimmed); statErr != nil {
+				if errors.Is(statErr, os.ErrNotExist) {
+					return domain.Game{}, domain.NewError(domain.ErrNotFound, "找不到所选封面图片文件："+trimmed)
+				}
+				return domain.Game{}, domain.WrapError(domain.ErrIO, "stat-cover", "无法访问所选封面图片", trimmed, statErr)
+			} else if st.IsDir() {
+				return domain.Game{}, domain.NewError(domain.ErrPathInvalid, "封面路径不能是文件夹："+trimmed)
+			}
+		}
+		archived, err = libSvc.archiveLocalImageIfPresent(trimmed)
+		if err != nil {
+			return domain.Game{}, err
+		}
 	}
 	return repo.PatchGame(s.c.Context(), gameId, domain.GamePatch{
 		Mode:      domain.PatchModeManual,
@@ -369,7 +419,27 @@ func (s *CoverService) cleanShared(limit int64, justWritten string, automatic bo
 	}
 	r, e := cc.CleanToLimitKeeping(max(int64(0), limit-thumbRemaining), justWritten)
 	merge(r)
-	return result, e
+	if e != nil {
+		return result, e
+	}
+	if result.AfterBytes > result.LimitBytes {
+		deleteFailures := 0
+		for _, sr := range result.SkipReasons {
+			if sr.Reason == "delete-failed" {
+				deleteFailures++
+			}
+		}
+		if deleteFailures > 0 {
+			return result, domain.WrapError(
+				domain.ErrIO,
+				"cache_cleanup_incomplete",
+				fmt.Sprintf("缓存清理未完成：%d 个文件删除失败，当前仍超出上限", deleteFailures),
+				"",
+				nil,
+			)
+		}
+	}
+	return result, nil
 }
 
 // PickCacheFolder opens a directory picker for relocating cache storage.
@@ -395,8 +465,25 @@ func (s *CoverService) MigrateCache(targetRoot string) (domain.CacheStats, error
 	if err != nil {
 		return domain.CacheStats{}, domain.WrapError(domain.ErrPathInvalid, "cache-root", "无效缓存路径", trimmed, err)
 	}
+
+	s.cleanupMu.Lock()
+	defer s.cleanupMu.Unlock()
+
+	if st, statErr := os.Stat(absTarget); statErr == nil && !st.IsDir() {
+		return domain.CacheStats{}, domain.NewError(domain.ErrPathInvalid, "目标缓存路径不是文件夹："+absTarget)
+	}
 	if err := os.MkdirAll(absTarget, 0o755); err != nil {
 		return domain.CacheStats{}, domain.WrapError(domain.ErrIO, "mkdir-cache", "创建目标缓存目录失败", absTarget, err)
+	}
+	if err := verifyDirWritable(absTarget); err != nil {
+		return domain.CacheStats{}, domain.WrapError(domain.ErrIO, "cache-not-writable", "目标缓存目录不可写", absTarget, err)
+	}
+	thumbDir := filepath.Join(absTarget, "thumbnails")
+	if err := os.MkdirAll(thumbDir, 0o755); err != nil {
+		return domain.CacheStats{}, domain.WrapError(domain.ErrIO, "mkdir-thumb-cache", "创建目标缩略图缓存目录失败", thumbDir, err)
+	}
+	if err := verifyDirWritable(thumbDir); err != nil {
+		return domain.CacheStats{}, domain.WrapError(domain.ErrIO, "thumb-cache-not-writable", "目标缩略图缓存目录不可写", thumbDir, err)
 	}
 
 	repo, bErr := s.c.requireRepo()
@@ -408,17 +495,18 @@ func (s *CoverService) MigrateCache(targetRoot string) (domain.CacheStats, error
 	if err != nil {
 		return domain.CacheStats{}, err
 	}
+
+	newThumbs, tErr := media.NewThumbnailCache(thumbDir, settings.CacheLimitBytes)
+	if tErr != nil {
+		return domain.CacheStats{}, tErr
+	}
+	newThumbs.SetSharedCleanup(s.afterCacheWrite)
+
 	settings.CacheRoot = absTarget
 	if _, err := repo.SaveStorageSettings(ctx, settings); err != nil {
 		return domain.CacheStats{}, err
 	}
 
-	newThumbs, tErr := media.NewThumbnailCache(filepath.Join(absTarget, "thumbnails"), settings.CacheLimitBytes)
-	if tErr != nil {
-		return domain.CacheStats{}, tErr
-	}
-
-	newThumbs.SetSharedCleanup(s.afterCacheWrite)
 	s.c.cacheMu.Lock()
 	s.c.cacheRoot = absTarget
 	s.c.CoverCache.Root = absTarget
@@ -434,6 +522,20 @@ func (s *CoverService) MigrateCache(targetRoot string) (domain.CacheStats, error
 	s.c.mediaMu.Unlock()
 
 	return s.GetCacheStats()
+}
+
+func verifyDirWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".gal-write-probe-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	closeErr := f.Close()
+	rmErr := os.Remove(name)
+	if closeErr != nil {
+		return closeErr
+	}
+	return rmErr
 }
 
 func (s *CoverService) thumbnailInUsePaths(thumbs *media.ThumbnailCache) map[string]bool {

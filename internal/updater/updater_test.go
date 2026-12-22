@@ -234,3 +234,48 @@ func TestDownloadUpdateRejectsTamperedMirrorAndAppliesWithRollbackSafety(t *test
 		t.Fatalf("unexpected relaunch args: exe=%q args=%v", launchedExe, launchedArgs)
 	}
 }
+
+func TestApplyAndRestartRollbackFailureReportsBothErrorsAndOldPath(t *testing.T) {
+	tmp := t.TempDir()
+	fakeExePath := filepath.Join(tmp, "Gal-Launcher.exe")
+	origExeBytes := []byte("MZ-OLD-EXE")
+	if err := os.WriteFile(fakeExePath, origExeBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	updatesDir := filepath.Join(tmp, "updates")
+	if err := os.MkdirAll(updatesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	newExeBytes := []byte("MZ-NEW-EXE")
+	stagedExe := filepath.Join(updatesDir, "staged.exe")
+	if err := os.WriteFile(stagedExe, newExeBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	oldPath := fakeExePath + ".old"
+	mgr := NewManager(Config{
+		CurrentVersion:   "2.0.0",
+		UpdatesDir:       updatesDir,
+		ExecutablePathFn: func() (string, error) { return fakeExePath, nil },
+		LaunchProcessFn: func(string, []string) error {
+			// Remove .old backup during relaunch so rollback rename genuinely fails.
+			_ = os.Remove(oldPath)
+			return errors.New("relaunch boom")
+		},
+	})
+
+	_, err := mgr.ApplyAndRestart(stagedExe)
+	if err == nil {
+		t.Fatal("expected error when both launch and rollback fail")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "relaunch boom") {
+		t.Fatalf("expected original launch error preserved, got: %s", msg)
+	}
+	if !strings.Contains(msg, "恢复原程序失败") {
+		t.Fatalf("expected rollback failure disclosed (never fake '已恢复'), got: %s", msg)
+	}
+	if !strings.Contains(msg, oldPath) || !strings.Contains(msg, fakeExePath) {
+		t.Fatalf("expected recovery path guidance (%s -> %s), got: %s", oldPath, fakeExePath, msg)
+	}
+}
